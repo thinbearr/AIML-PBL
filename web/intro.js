@@ -16,10 +16,12 @@ PAGES_INTRO.render = async (v, token) => {
   const cmp = await api("/api/compare");
   if (token !== _routeToken) return;
   const at20 = cmp.summary.filter(r => Math.abs(r.budget_frac - .2) < 1e-6);
-  const cov = k => at20.find(r => r.strategy === k).coverage_mean;
+  const cov = k => { const r = at20.find(r => r.strategy === k); return r.exposure_mean ?? r.coverage_mean; };
+  const nStrategies = new Set(cmp.summary.map(r => r.strategy)).size;
   const m = ST.meta, ratio = nf(cov("ml_ilp") / cov("cvss_sorted"), 1);
   const tick = [`${nf(m.hosts)} hosts on the current network`, `${nf(m.patches)} candidate patches`, `${nf(m.total_cost)} patch-hours of work`,
-    `${cmp.n_inventories} simulated inventories`, `6 strategies × 3 budgets`, `ML + ILP covers ${ratio}× more later-exploited CVEs than CVSS-sorted at a 20% budget`,
+    `${cmp.n_inventories} simulated inventories`, `${nStrategies} strategies × 3 budgets`, `ML + ILP patches ${ratio}× more exposures to later-exploited CVEs than CVSS-sorted at a 20% budget`,
+    ...(REAL() ? [`real NVD, CISA KEV and EPSS data`] : [`synthetic study data`]),
     `cost of a missed exploit = ${m.cost_ratio}× a false alarm`];
   const tickHTML = tick.map(t => `<span>${esc(t)}</span><b class="ticker-fold" aria-hidden="true"></b>`).join("");
   v.innerHTML = `
@@ -47,7 +49,7 @@ PAGES_INTRO.render = async (v, token) => {
     <div class="kick rv-intro">Contents</div>
     <ol>${CONTENTS.map(([id, line]) => { const p = PAGES[id]; return `<li class="rv-intro"><a href="#/${id}"><span class="n">${String(p.n).padStart(2, "0")}</span><span class="t">${p.nav}</span><span class="lead"></span><span class="d">${line}</span><span class="arrow">→</span></a></li>`; }).join("")}</ol>
   </section>
-  <section class="colophon rv-intro"><span class="colophon-brand">${bulletinMark} The Triage Bulletin</span><span>Applied Machine Learning · University project · All study data synthetic</span><a class="btn ghost" href="#/home">Begin reading</a></section>`;
+  <section class="colophon rv-intro"><span class="colophon-brand">${bulletinMark} The Triage Bulletin</span><span>Applied Machine Learning · University project · ${REAL() ? "NVD, CISA KEV and EPSS data · simulated networks" : "All study data synthetic"}</span><a class="btn ghost" href="#/home">Begin reading</a></section>`;
   $("#to-contents").onclick = () => $("#contents").scrollIntoView({ behavior: Motion.reduced() ? "auto" : "smooth" });
   bindAtlas($(".atlas", v), m.weights);
   const mode = $("#cover-mode");

@@ -1,19 +1,32 @@
-/* Step 7: upload an inventory CSV and run the pipeline on it. */
+/* Step 7: upload an inventory or a scanner export and run the pipeline on it. */
 PAGES.upload.render = async v => {
+  const real = REAL();
   v.innerHTML = head({ kick: "Step 7 · Bring your own network", title: "Upload an inventory. Watch the pipeline run on it.",
-    lede: "Drop in a CSV of hosts and the software they run — the kind of export a scanner or CMDB gives you. The site cleans it, matches the software to known products, attaches the model-scored CVEs and builds the patch problem for your network.",
-    explain: { what: "A file upload that turns a plain asset list into the same structures the simulator creates: hosts with exposure and criticality, candidate patches with benefit and cost, and dependencies.",
+    lede: "Drop in a CSV of hosts and their software (with versions, if you have them) or a vulnerability-scanner export. The site matches it to the CVE data, scores every CVE and builds the patch problem for your network.",
+    explain: { what: "A file upload that turns an asset list or scanner findings into the same structures the simulator creates: hosts with exposure and criticality, candidate patches with benefit and cost, and dependencies.",
       why: "This is the real-implementation moment: everything downstream — planner, optimizers, network view, Pareto lab — now runs on <i>your</i> data, not a generated network.",
-      say: "Download the sample, upload it, then open the planner. Point out the log: messy names like 'Windows Server 2019' are normalised to products, and unknown software is flagged instead of silently dropped." } }) +
-    `<div class="grid g21"><div><div class="card"><div class="drop" id="drop" role="button" tabindex="0"><b>⇪ Drop your inventory CSV here, or click to browse</b><span>.csv with a host column and a software column · max 8 MB · processed locally, nothing leaves this machine</span><input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><a class="btn amb" href="/sample_inventory.csv" download="sample_inventory.csv">↓ Download sample CSV</a><button class="btn ghost" id="usesample">Use the sample directly</button><button class="btn ghost" id="reset">Reset to synthetic network</button></div></div>
+      say: "Upload the sample inventory, then the sample scanner export. Point out the log: versions are checked against NVD ranges, scanner CVEs are taken as-is, and anything unknown is reported instead of silently dropped." } }) +
+    `<div class="grid g21"><div><div class="card"><div class="drop" id="drop" role="button" tabindex="0"><b>⇪ Drop an inventory or scanner CSV here, or click to browse</b><span>CSV · 8 MB request limit · saved on the server for this workspace</span><input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+        <button class="btn" id="usesample">Use sample inventory</button><button class="btn" id="usefindings">Use sample scanner export</button>
+        <a class="btn ghost" href="/sample_inventory.csv" download="sample_inventory.csv">↓ Inventory CSV</a><button class="btn ghost" id="dlfindings">↓ Scanner CSV</button>
+        <button class="btn ghost" id="reset">Reset to simulated network</button></div></div>
       <div class="card mt"><h3>Lab notebook</h3><p class="sub">What the server does with your file, step by step.</p><div class="term" id="term"><div class="entry">Awaiting inventory file</div></div></div></div>
-    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Expected columns</h3><p class="sub">Header names are flexible; only host and software are required.</p><div class="tw" style="max-height:none"><table><tbody>
-      <tr><td class="mono">host</td><td>hostname, asset, server …</td></tr><tr><td class="mono">software</td><td>product, application, package … (e.g. "Apache HTTP Server 2.4.51")</td></tr>
-      <tr><td class="mono">exposure</td><td>internet / dmz / internal <span class="mut">(optional)</span></td></tr><tr><td class="mono">criticality</td><td>1–5 or low / medium / high / critical <span class="mut">(optional)</span></td></tr></tbody></table></div>
-      <p class="small mut" style="margin:10px 0 0">Software is matched to the 40 products present in the CVE pool, ignoring versions. Unknown software is reported, not guessed.</p></div>
-      <div class="card"><h3>What happens next</h3><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0"><li>Rows are parsed and names normalised.</li><li>Each host's products get every open CVE, already scored by the calibrated model.</li><li>Risk = p_exploit × impact × criticality × exposure weight.</li><li>Patch cost = effort + downtime penalty; OS patches become prerequisites.</li><li>Planner, network and optimizers all switch to your data.</li></ol>
-      <p class="small mut" style="margin:10px 0 0">Note: the "hindsight" outcomes still come from the synthetic KEV labels, so they are only meaningful for the synthetic network.</p></div></div></div>
+    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Accepted columns</h3><p class="sub">Header names are flexible. Use <b>host</b> plus <b>software</b> or <b>cve</b>; the rest are optional.</p><div class="tw" style="max-height:none"><table><tbody>
+      <tr><td class="mono">host</td><td>hostname, asset, server, ip …</td></tr>
+      <tr><td class="mono">software</td><td>product, application, package … (e.g. "Apache HTTP Server 2.4.51")</td></tr>
+      <tr><td class="mono">version</td><td>installed version, or inside the software name <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">cve</td><td>scanner findings, one or several ids per cell <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">exposure</td><td>internet / dmz / internal <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">criticality</td><td>1–5 or low / medium / high / critical <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">effort_hours · downtime_hours</td><td>measured patch effort <span class="mut">(optional; else estimated by software type)</span></td></tr>
+      <tr><td class="mono">requires</td><td>a product on the same host to patch first, or <span class="mono">os</span> <span class="mut">(optional)</span></td></tr></tbody></table></div></div>
+      <div class="card"><h3>How CVEs are attached</h3><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0">
+        <li><b>Scanner findings</b> — the listed CVE ids, grouped into one patch per host and product.</li>
+        <li><b>Software with a version</b> — ${real ? "CVEs whose NVD version range contains that version." : "<span class='mut'>needs the real study; the synthetic data has no version ranges.</span>"}</li>
+        <li><b>Software without a version</b> — every open CVE of the product is <i>assumed</i> present; the report counts these separately.</li></ol>
+        <p class="small" style="color:var(--ink2);margin:10px 0 0">Patch benefit = criticality × exposure × P(at least one of its CVEs is exploited). A CVE shared by two products on a host is counted once${real ? "; IIS on Windows is patched by the Windows update" : ""}.</p>
+        <p class="small mut" style="margin:10px 0 0">${real ? "Hindsight outcomes use the real CISA KEV catalog, so they are meaningful for uploaded inventories too." : "Hindsight outcomes come from the synthetic KEV labels, so they are only meaningful for the synthetic network."}</p></div></div></div>
     <div id="up-result"></div>`;
   const term = $("#term"), result = $("#up-result");
   const log = async lines => {
@@ -26,33 +39,48 @@ PAGES.upload.render = async v => {
     }
     term.scrollTop = term.scrollHeight;
   };
+  const list = (rows, f, max = 4) => rows.slice(0, max).map(f).join(", ") + (rows.length > max ? " …" : "");
   const show = async r => {
-    const rp = r.report, ex = rp.exposure || {};
+    const rp = r.report, ex = rp.exposure || {}, m = rp.matching || {}, op = rp.operational || {};
     const lines = [["cmd", `Analyse ${r.meta.name || "inventory"}  (${nf(rp.rows)} rows)`],
       ["ok", `✓ columns → ${Object.entries(rp.columns).map(([k, c]) => `${k}=${c}`).join("  ")}`],
       ...rp.notes.map(n => ["warn", `✗ ${n}`]),
       ["ok", `✓ ${rp.hosts} hosts · internet ${ex.internet || 0} · dmz ${ex.dmz || 0} · internal ${ex.internal || 0}`],
-      ["ok", `✓ matched ${rp.matched_rows} host–software pairs to ${rp.products} known products`]];
-    if (rp.unmatched_total) lines.push(["warn", `✗ skipped ${rp.unmatched_total} rows with unrecognised software: ${rp.unmatched.slice(0, 4).map(u => u.raw).join(", ")}${rp.unmatched.length > 4 ? " …" : ""}`]);
-    lines.push(["ok", `✓ ${nf(rp.cves)} distinct open CVEs · ${nf(rp.instances)} host–CVE instances, each scored by the calibrated model`],
-      ["ok", `✓ built ${rp.patches} candidate patches · total effort ${nf(rp.total_cost)} h`], ["ok", "✓ planner, network view and optimizers now use this inventory"]);
+      ["ok", `✓ ${rp.products} products: ${m.findings || 0} from scanner findings, ${m.versioned || 0} version-matched, ${m.assumed || 0} assumed (no version)`]];
+    if (rp.unmatched_total) lines.push(["warn", `✗ skipped ${rp.unmatched_total} rows with unrecognised software: ${list(rp.unmatched, u => u.raw)}`]);
+    if (m.unknown_cves_total) lines.push(["warn", `✗ ${m.unknown_cves_total} CVE ids are not in the study dataset: ${list(m.unknown_cves, u => u.cve_id)}`]);
+    if (m.not_affected_total) lines.push(["ok", `✓ ${m.not_affected_total} installed versions have no known CVE: ${list(m.not_affected, x => `${x.product} ${x.version || ""} on ${x.host}`)}`]);
+    if (m.serviced_by_os_total) {
+      const pairs = Object.entries(m.serviced_by_os.reduce((acc, x) => { const k = `${x.product} → ${x.patched_by}`; acc[k] = (acc[k] || 0) + 1; return acc; }, {}));
+      lines.push(["ok", `✓ ${m.serviced_by_os_total} components are patched by their host's OS update (${pairs.map(([k, n]) => n > 1 ? `${k} ×${n}` : k).join(", ")})`]);
+    }
+    if (m.shared_cves) lines.push(["ok", `✓ ${m.shared_cves} CVEs shared by two products on one host, counted once`]);
+    lines.push(["ok", `✓ ${nf(rp.cves)} distinct CVEs · ${nf(rp.instances)} host–CVE instances, each scored by the ${real ? "forest + EPSS model" : "calibrated model"}`],
+      ["ok", `✓ built ${rp.patches} candidate patches · ${nf(rp.total_cost)} h total effort · measured effort on ${op.effort_given || 0} of ${op.items || rp.patches}`]);
+    if ((rp.dropped_requirements || []).length) lines.push(["warn", `✗ ignored ${rp.dropped_requirements.length} prerequisites that name no patch on the same host`]);
+    lines.push(["ok", "✓ planner, network view and optimizers now use this inventory"]);
     await log(lines);
-    result.innerHTML = `<div class="grid g4 mt">${kpi("Hosts", rp.hosts, `${rp.matched_rows} software installs`, "acc")}${kpi("Products matched", rp.products, rp.unmatched_total ? `${rp.unmatched_total} rows skipped` : "all rows matched", rp.unmatched_total ? "amb" : "")}${kpi("Open CVEs attached", nf(rp.cves), `${nf(rp.instances)} host–CVE instances`)}${kpi("Candidate patches", rp.patches, `${nf(rp.total_cost)} h total effort`, "amb")}</div>
-      <div class="grid g2 mt"><div class="card"><h3>How your software names were matched</h3><p class="sub">Raw text → canonical product (versions ignored)</p><div class="tw" style="max-height:300px"><table><thead><tr><th>You wrote</th><th>Matched to</th><th class="num">Rows</th></tr></thead><tbody>${rp.mapping.map(m => `<tr><td>${esc(m.raw)}</td><td class="mono" style="color:var(--acc)">✓ ${esc(m.product)}</td><td class="num">${m.rows}</td></tr>`).join("")}</tbody></table></div>
-      ${rp.unmatched.length ? `<h3 class="mt">Not recognised</h3><div class="chips">${rp.unmatched.map(u => `<span class="tag bad">✗ ${esc(u.raw)} ×${u.rows}</span>`).join("")}</div>` : ""}</div>
-      <div class="card"><h3>Riskiest hosts before any patching</h3><p class="sub">Initial risk = Σ over every CVE on the host (p_exploit × impact × criticality × exposure).</p><div class="tw" style="max-height:300px"><table><thead><tr><th>Host</th><th>Exposure</th><th class="num">Crit</th><th class="num">Risk</th></tr></thead><tbody>${rp.top_hosts.map(h => `<tr><td class="mono">${esc(h.host)}</td><td>${expTag(h.exposure)}</td><td class="num">${h.criticality}</td><td class="num"><b>${nf(h.initial_risk, 1)}</b></td></tr>`).join("")}</tbody></table></div>
+    const howRows = [["Scanner findings", m.findings || 0, "CVE ids taken as-is"], ["Version-matched", m.versioned || 0, real ? "NVD CPE version ranges" : "—"],
+      ["Assumed (no version)", m.assumed || 0, "all open CVEs of the product"], ["No known CVE", m.not_affected_total || 0, "installed version not affected"],
+      ["Patched by the OS update", m.serviced_by_os_total || 0, "e.g. IIS on Windows"]];
+    result.innerHTML = `<div class="grid g4 mt">${kpi("Hosts", rp.hosts, `${rp.matched_rows} rows matched`, "acc")}${kpi("Products matched", rp.products, rp.unmatched_total ? `${rp.unmatched_total} rows skipped` : "all rows matched", rp.unmatched_total ? "amb" : "")}${kpi("Open CVEs attached", nf(rp.cves), `${nf(rp.instances)} host–CVE instances`)}${kpi("Candidate patches", rp.patches, `${nf(rp.total_cost)} h total effort`, "amb")}</div>
+      <div class="grid g2 mt"><div class="card"><h3>How CVEs were attached</h3><p class="sub">Host/product pairs by evidence type</p><div class="tw" style="max-height:none"><table><thead><tr><th>Evidence</th><th class="num">Pairs</th><th>Meaning</th></tr></thead><tbody>${howRows.map(([a, b, c]) => `<tr><td>${a}</td><td class="num"><b>${b}</b></td><td class="mut">${c}</td></tr>`).join("")}</tbody></table></div>
+        ${m.unknown_cves?.length ? `<h3 class="mt">CVE ids not in the dataset</h3><div class="chips">${m.unknown_cves.map(u => `<span class="tag bad">✗ ${esc(u.cve_id)} ×${u.rows}</span>`).join("")}</div>` : ""}
+        ${rp.mapping.length ? `<h3 class="mt">How your software names were matched</h3><div class="tw" style="max-height:260px"><table><thead><tr><th>You wrote</th><th>Matched to</th><th class="num">Rows</th></tr></thead><tbody>${rp.mapping.map(x => `<tr><td>${esc(x.raw)}</td><td class="mono" style="color:var(--acc)">✓ ${esc(x.product)}</td><td class="num">${x.rows}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${rp.unmatched.length ? `<h3 class="mt">Not recognised</h3><div class="chips">${rp.unmatched.map(u => `<span class="tag bad">✗ ${esc(u.raw)} ×${u.rows}</span>`).join("")}</div>` : ""}</div>
+      <div class="card"><h3>Riskiest hosts before any patching</h3><p class="sub">Sum of patch benefits on the host: criticality × exposure × P(at least one CVE of each product is exploited).</p><div class="tw" style="max-height:300px"><table><thead><tr><th>Host</th><th>Exposure</th><th class="num">Crit</th><th class="num">Risk</th></tr></thead><tbody>${rp.top_hosts.map(h => `<tr><td class="mono">${esc(h.host)}</td><td>${expTag(h.exposure)}</td><td class="num">${h.criticality}</td><td class="num"><b>${nf(h.initial_risk, 2)}</b></td></tr>`).join("")}</tbody></table></div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class="btn" href="#/planner">Open the patch planner →</a><a class="btn ghost" href="#/network">See your network</a></div></div></div>`;
   };
   const send = async (text, name) => {
     result.innerHTML = "";
-    await log([["cmd", `Upload ${name}  (${nf(text.length)} bytes)`], ["ok", "parsing and matching software names"]]);
+    await log([["cmd", `Upload ${name}  (${nf(text.length)} bytes)`], ["ok", "parsing, matching software and CVE ids"]]);
     try {
-      const r = await fetch("/api/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csv: text, name }) }), j = await r.json();
-      if (j.error) throw new Error(j.error);
+      const j = await api("/api/upload", {csv: text, name, inventory_id: ST.meta.inventory_id}, "POST");
       ST.meta = j.meta; ST.plan = null; ST.strategies = null; updatePill(); toast(`Loaded ${j.report.hosts} hosts, ${j.report.patches} patches`);
       if (result.isConnected) await show(j);
-    } catch (e) { await log([["cmd", `Upload ${name}`], ["err", `✗ ${e.message}`], ["warn", "Note · the file needs at least a host column and a software column"]]); }
+    } catch (e) { await log([["cmd", `Upload ${name}`], ["err", `✗ ${e.message}`], ["warn", "Note · the file needs a host column plus a software or cve column"]]); }
   };
+  const findings = () => api("/api/sample_findings");
   const pick = async f => { if (f) send(await f.text(), f.name); };
   const drop = $("#drop"), file = $("#file");
   drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") {e.preventDefault(); file.click();} };
@@ -61,9 +89,17 @@ PAGES.upload.render = async v => {
   ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", e => pick(e.dataTransfer.files[0]));
   $("#usesample").onclick = async () => send(await (await fetch("/sample_inventory.csv")).text(), "sample_inventory.csv");
+  $("#usefindings").onclick = async () => { try { const f = await findings(); send(f.csv, f.name); } catch (e) { toast(e.message); } };
+  $("#dlfindings").onclick = async () => {
+    try { const f = await findings(), a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([f.csv], { type: "text/csv" })); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast(e.message); }
+  };
   $("#reset").onclick = async () => {
-    ST.meta = await api("/api/inventory", { seed: 42 }); ST.plan = null; ST.strategies = null; updatePill(); result.innerHTML = "";
-    await log([["cmd", "Reset"], ["ok", `✓ back to the synthetic network (${ST.meta.hosts} hosts)`]]); toast("Reset to synthetic network");
+    try {
+      ST.meta = await api("/api/inventory", {inventory_id: ST.meta.inventory_id}, "POST"); ST.plan = null; ST.strategies = null; updatePill(); result.innerHTML = "";
+      await log([["cmd", "Reset"], ["ok", `✓ back to the simulated network (${ST.meta.hosts} hosts)`]]); toast("Reset to simulated network");
+    } catch (e) { toast(e.message); }
   };
   if (ST.meta.source === "upload" && ST.meta.report) show({ report: ST.meta.report, meta: ST.meta });
 };

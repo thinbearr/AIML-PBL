@@ -28,7 +28,7 @@ PAGES.planner.render = async v => {
       ${kpi("Patches selected", p.n_selected, `of ${ST.meta.patches} candidates · ${p.hosts_touched} hosts`)}
       ${kpi("Effort used", nf(p.cost_used) + " h", `budget ${nf(p.budget)} h`, "", `<div class="bar"><i style="width:${Math.min(100, p.cost_used / p.budget * 100)}%"></i></div>`)}
       ${kpi("Modelled risk removed", pc(p.risk_removed_pct, 1), ST.ext ? `attack-path-aware: ${pc(p.ext_removed_pct, 1)}` : "expected-exploitation weighted", "acc")}
-      ${kpi("Later-exploited covered", ST.hindsight ? pc(p.coverage_pct, 1) : "· · ·", ST.hindsight ? `${p.exploited_covered} of ${p.total_exploited} host-CVE instances` : "hidden until hindsight is on", "amb")}
+      ${kpi("Later-exploited covered", ST.hindsight ? pc(p.exposure_coverage_pct, 1) : "· · ·", ST.hindsight ? `of ${p.exposures_total} exposures · ${p.exploited_covered} of ${p.total_exploited} host–CVE instances (${pc(p.coverage_pct, 1)})` : "hidden until hindsight is on", "amb")}
       ${kpi("Solve time", nf(p.runtime_s, 2) + " s", STRAT[p.strategy].name)}</div>
     <div class="card mt" id="cmpcard"><div class="head"><div class="grow"><h3>How every strategy does at this budget</h3><div class="sub">Same inventory, same ${budgetPercent(p.pct)}% budget. Computing the full set (NSGA-II included) takes a moment the first time.</div></div></div><div id="cmp-body"><div class="skel" style="width:70%"></div></div></div>
     <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div>
@@ -53,10 +53,10 @@ PAGES.planner.render = async v => {
     const c = $("#cmp-body"); if (!c) return; const st = ST.strategies;
     const rows = (k, f) => st.map(s => ({ label: STRAT[s.strategy].name, value: s[k], color: STRAT[s.strategy].color, hi: s.strategy === ST.strategy }));
     c.innerHTML = `<div class="grid ${ST.hindsight || ST.ext ? "g2" : ""}" style="gap:26px"><div><h3 style="font-size:18px">Modelled risk removed</h3><div id="cb1"></div></div>
-      ${ST.hindsight ? `<div><h3 style="font-size:18px">Later-exploited CVEs covered <span class="tag amb">hindsight</span></h3><div id="cb2"></div></div>` : ""}${ST.ext ? `<div><h3 style="font-size:18px">Attack-path-aware risk removed</h3><div id="cb3"></div></div>` : ""}</div>
-      <p class="small mut" style="margin:10px 0 0">${ST.hindsight ? "Hindsight on: the right-hand chart is the backtest metric — fraction of CVEs that really entered KEV later and were fixed by the plan." : "The model's own view of risk. Turn on Hindsight to check it against what attackers actually exploited."}</p>`;
+      ${ST.hindsight ? `<div><h3 style="font-size:18px">Exposures to later-exploited CVEs patched <span class="tag amb">hindsight</span></h3><div id="cb2"></div></div>` : ""}${ST.ext ? `<div><h3 style="font-size:18px">Attack-path-aware risk removed</h3><div id="cb3"></div></div>` : ""}</div>
+      <p class="small mut" style="margin:10px 0 0">${ST.hindsight ? `Hindsight on: the right-hand chart is the backtest metric — the share of host/product exposures to a CVE that really entered KEV later which the plan fixes. Labels come from ${REAL() ? "the real CISA KEV catalog" : "the synthetic study"}.` : "The model's own view of risk. Turn on Hindsight to check it against what attackers actually exploited."}</p>`;
     BarChart($("#cb1"), { max: 100, fmt: v => pc(v, 1), rows: rows("risk_removed_pct") });
-    if (ST.hindsight) BarChart($("#cb2"), { max: 100, fmt: v => pc(v, 1), rows: rows("coverage_pct") });
+    if (ST.hindsight) BarChart($("#cb2"), { max: 100, fmt: v => pc(v, 1), rows: rows("exposure_coverage_pct") });
     if (ST.ext) BarChart($("#cb3"), { max: 100, fmt: v => pc(v, 1), rows: rows("ext_removed_pct") });
   };
   const openPatch = async r => {
@@ -68,7 +68,7 @@ PAGES.planner.render = async v => {
     drawerBody.innerHTML = `<a class="btn ghost" href="#/network?${path}">Follow this patch on the map</a>
       <p class="callout mt">${STRAT[plan.strategy].name} selected this patch in the ${nf(plan.pct)}% budget plan. It covers ${d.n_total_cves} CVEs for ${nf(p.cost,1)} hours, with ${nf(r.ratio,2)} units of modelled benefit per hour.</p>
       <div class="grid g3" style="gap:10px;margin-bottom:16px"><div class="card flat kpi"><div class="v">${nf(p.benefit, 1)}</div><div class="l">benefit</div></div><div class="card flat kpi"><div class="v">${nf(p.cost, 1)}</div><div class="l">cost (h)</div></div><div class="card flat kpi"><div class="v">${nf(p.downtime, 1)}</div><div class="l">downtime (h)</div></div></div>
-      <div class="formula" style="font-size:15px">benefit = Σ p_exploit × impact × <em>${p.criticality}</em> × <em>${ST.meta.weights[p.exposure]}</em><br>= <b>${nf(d.formula.sum_risk, 2)}</b> over ${d.n_total_cves} CVEs (mean p ${nf(d.formula.p_mean, 3)})<br>cost = ${nf(p.cost, 1)} h = effort + downtime penalty × criticality ${p.criticality}</div>
+      <div class="formula" style="font-size:15px">benefit = <em>${p.criticality}</em> × <em>${ST.meta.weights[p.exposure]}</em> × (1 − Π(1 − p_exploit × impact))<br>= <b>${nf(d.formula.benefit ?? d.formula.sum_risk, 2)}</b>: the chance at least one of ${d.n_total_cves} CVEs is exploited (mean p ${nf(d.formula.p_mean, 3)})<br>cost = ${nf(p.cost, 1)} h = effort + downtime penalty × criticality ${p.criticality}</div>
       <h3 class="mt">Highest-risk CVEs removed</h3><div class="tw" style="max-height:340px"><table><thead><tr><th>CVE</th><th class="num">p</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">risk</th>${ST.hindsight ? "<th>KEV later</th>" : ""}</tr></thead><tbody>${d.cves.map(c => `<tr><td class="mono small">${c.cve_id}</td><td class="num"><b>${nf(c.p_exploit, 2)}</b></td><td class="num">${nf(c.cvss, 1)}</td><td class="num">${nf(c.epss, 2)}</td><td class="num">${nf(c.risk, 2)}</td>${ST.hindsight ? `<td>${c.kev_later ? '<span class="tag bad">yes</span>' : '<span class="mut">–</span>'}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   };
   const ch = f => () => { f(); debounced(); }; const debounced = debounce(refresh, 280);
@@ -105,7 +105,7 @@ PAGES.pareto.render = async v => {
     const pct = +$("#o-pct").value, btn = $("#o-run"); btn.disabled = true; btn.textContent = "Evolving…"; $("#o-status").textContent = "Running NSGA-II on the server…";
     clearTimeout(replay?.timer); replay = null;
     try {
-      const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0 });
+      const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id });
       const n = d.snapshots.length, total = d.total, player = $("#o-player"), scrub = $("#o-scrub"), playBtn = $("#o-play");
       const run = replay = { timer: 0, playing: false, finished: false };
       const draw = i => { const s = d.snapshots[i], last = i === n - 1;
@@ -122,9 +122,10 @@ PAGES.pareto.render = async v => {
       scrub.max = n - 1; player.hidden = false;
       scrub.oninput = () => { setPlaying(false); i = +scrub.value; draw(i); };
       playBtn.onclick = () => { if (run.playing) { setPlaying(false); return; } if (i >= n - 1) i = 0; setPlaying(true); step(); };
-      const finish = () => { $("#o-kpis").innerHTML = kpi("Runtime", nf(d.runtime_s, 1) + " s", `pop ${d.pop} × ${d.gens} generations`) + kpi(`NSGA-II @ ${budgetPercent(pct)}%`, nf(d.selected, 0), "risk removed", "acc") + kpi(d.gap_pct >= 0 ? "Gap to ILP" : "Beats ILP by", nf(Math.abs(d.gap_pct), 2) + "%", ext ? "ILP optimises the linear objective only" : "target: within 2–5 %", d.gap_pct < 0 ? "amb" : "");
+      const gap = d.gap_pct === null ? "N/A" : nf(Math.abs(d.gap_pct), 2) + "%";
+      const finish = () => { $("#o-kpis").innerHTML = kpi("Runtime", nf(d.runtime_s, 1) + " s", `pop ${d.pop} × ${d.gens} generations`) + kpi(`NSGA-II @ ${budgetPercent(pct)}%`, nf(d.selected, 0), "risk removed", "acc") + kpi(d.gap_pct < 0 ? "Beats ILP by" : "Gap to ILP", gap, d.gap_pct === null ? "ILP removed zero risk at this budget" : ext ? "ILP optimises the linear objective only" : "target: within 2–5 %", d.gap_pct < 0 ? "amb" : "");
         $("#o-status").textContent = (ext ? "Attack-path objective: ILP's linear plan is no longer optimal — the GA can exceed it." : "Done.") + " Drag the generation slider to replay the search."; btn.disabled = false; btn.innerHTML = `${ic("play", 13)} Run again`;
-        window.FX?.stamp($("#o-chart").closest(".card"), d.gap_pct < 0 ? "Beats ILP" : `Gap ${nf(Math.abs(d.gap_pct), 1)}%`, d.gap_pct < 0 ? "good" : "ink"); };
+        window.FX?.stamp($("#o-chart").closest(".card"), d.gap_pct < 0 ? "Beats ILP" : `Gap ${gap}`, d.gap_pct < 0 ? "good" : "ink"); };
       setPlaying(true); step();
     } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II"; }
   };
@@ -133,36 +134,61 @@ PAGES.pareto.render = async v => {
 /* ============================== 9. BACKTEST EVIDENCE ============================== */
 PAGES.evidence.render = async (v, token) => {
   const [cmp, mod, whatif] = await Promise.all([api("/api/compare"), api("/api/model"), api("/api/whatif")]);
-  const order = ["random", "cvss_sorted", "epss_sorted", "ml_greedy", "ml_ilp", "ml_nsga2"], M = mod.metrics, n = cmp.n_inventories;
+  const order = ["random", "cvss_sorted", "epss_sorted", "epss_ilp", "ml_greedy", "ml_ilp", "ml_nsga2"].filter(s => cmp.summary.some(r => r.strategy === s)), M = mod.metrics, n = cmp.n_inventories;
   const at = (s, b) => cmp.summary.find(r => r.strategy === s && Math.abs(r.budget_frac - b) < 1e-6);
   const budgets = [0.1, 0.2, 0.3];
+  // Two coverage measures: per fix (host/product exposure, each counts once) and per host-CVE instance.
+  const hasExposure = cmp.summary.some(r => r.exposure_mean != null);
+  let metric = hasExposure ? "exposure" : "coverage";
+  const atM = (s, b) => { const r = at(s, b); return metric === "exposure" ? { ...r, coverage_mean: r.exposure_mean, coverage_std: r.exposure_std } : r; };
+  const metricLabel = () => metric === "exposure" ? "exposures to later-exploited CVEs patched" : "later-exploited host–CVE instances covered";
+  const finding = (s, b) => `<b>${STRAT[s].name}</b> ${metric === "exposure" ? "patches" : "covers"} <mark>${pc(atM(s, b).coverage_mean, 1)}</mark> of ${metric === "exposure" ? "exposures to later-exploited CVEs" : "later-exploited host–CVE instances"} at a ${b * 100}% budget.`;
+  const planner = M.planner || M.random_forest, plannerName = M.planner ? `The planner's model (${M.planner.name})` : "Random Forest";
   if (token !== _routeToken) return;
   v.innerHTML = head({ kick: "Backtest results", title: "Which strategy covers the most later-exploited CVEs?", lede: "At each patch budget, the same strategies are tested against later KEV labels across independently simulated inventories. Whiskers show variation between networks." }) +
-    `<div class="card"><div class="head"><div class="grow"><h3>Coverage of later-exploited CVEs</h3><div class="sub">Mean ± std over ${n} inventories</div></div><div class="seg" id="e-b">${budgets.map((b, i) => `<button aria-pressed="${b === 0.2}" class="${b === 0.2 ? "on" : ""}" data-b="${b}">${b * 100}% budget</button>`).join("")}</div></div>
-    <p id="e-finding" class="finding"></p><div class="grid g2" style="gap:30px"><div><h3 style="font-size:18px">% of later-KEV CVEs covered</h3><div id="e-cov"></div></div><div><h3 style="font-size:18px">Residual modelled risk (lower is better)</h3><div id="e-res"></div></div></div>
+    `<div class="card"><div class="head"><div class="grow"><h3>Coverage of later-exploited CVEs</h3><div class="sub">Mean ± std over ${n} inventories · ${REAL() ? "real 2024 CVEs and CISA KEV labels on simulated networks" : "synthetic study"}</div></div>${hasExposure ? `<div class="seg" id="e-m"><button aria-pressed="true" class="on" data-m="exposure" title="Each host/product fix counts once">Per fix</button><button aria-pressed="false" data-m="coverage" title="Each later-exploited CVE on each host counts once">Per CVE instance</button></div>` : ""}<div class="seg" id="e-b">${budgets.map((b, i) => `<button aria-pressed="${b === 0.2}" class="${b === 0.2 ? "on" : ""}" data-b="${b}">${b * 100}% budget</button>`).join("")}</div></div>
+    <p id="e-finding" class="finding"></p><div class="grid g2" style="gap:30px"><div><h3 style="font-size:18px" id="e-cov-h">% covered</h3><div id="e-cov"></div></div><div><h3 style="font-size:18px">Residual modelled risk (lower is better)</h3><div id="e-res"></div></div></div>
     <div class="grid g2 mt" style="gap:30px"><div><h3 style="font-size:18px">Optimality gap vs ILP (% of risk removed)</h3><div id="e-gap"></div></div><div><h3 style="font-size:18px">Runtime per solve (seconds)</h3><div id="e-rt"></div></div></div></div>
     <div class="grid g2 mt"><div class="card"><h3>Coverage as the budget grows</h3><p class="sub">First inventory, budget swept from 2 % to 40 %. Inspect the curve or open its data table.</p><div id="e-c1"></div></div><div class="card"><h3>Risk left as the budget grows</h3><p class="sub">Residual modelled risk — the lower the curve, the better.</p><div id="e-c2"></div></div></div>
-    <section class="card mt"><h3>Success criteria</h3><ul id="criteria"></ul></section><div class="callout mt"><b>Reading it honestly.</b> The ML-based plans cover roughly twice as many later-exploited CVEs as CVSS-sorted at low budgets. The EPSS-sorted baseline is close behind (${nf(at("epss_sorted", 0.2).coverage_mean, 1)}% vs ${nf(at("ml_ilp", 0.2).coverage_mean, 1)}% at a 20% budget) because EPSS carries signals ours cannot see. Our plans keep a small edge by also weighing <i>cost and where each host sits</i> — but on this synthetic data the margin over EPSS is modest and should not be over-read. Greedy is close to ILP; NSGA-II is a little behind on this simple linear problem, as expected.</div>`;
+    <section class="card mt"><h3>Success criteria</h3><ul id="criteria"></ul></section><div class="callout mt" id="e-honest"></div>`;
+  const honest = b => {
+    const v = s => atM(s, b).coverage_mean, has = s => order.includes(s), pt = x => nf(x, 1);
+    const parts = [`<b>Reading it honestly (${b * 100}% budget, ${metricLabel()}).</b>`];
+    if (has("epss_ilp") && has("epss_sorted")) parts.push(`The optimizer does most of the work: the same ILP and risk model with EPSS covers ${pt(v("epss_ilp"))}% versus ${pt(v("epss_sorted"))}% when patches are simply sorted by EPSS.`);
+    if (has("epss_ilp")) { const d = v("ml_ilp") - v("epss_ilp");
+      parts.push(`Swapping EPSS for our model inside the same ILP ${Math.abs(d) < 0.5 ? "makes no material difference" : d > 0 ? `adds ${pt(d)} points` : `loses ${pt(-d)} points`} (${pt(v("ml_ilp"))}% vs ${pt(v("epss_ilp"))}%). That is the like-for-like model comparison.`); }
+    parts.push(`CVSS-sorted covers ${pt(v("cvss_sorted"))}%, random ${pt(v("random"))}%. Greedy reaches ${pt(v("ml_greedy"))}% and NSGA-II ${pt(v("ml_nsga2"))}% against ILP's ${pt(v("ml_ilp"))}%.`);
+    parts.push(REAL() ? "Hosts, costs and topology are simulated; all inventories draw on the same test-year CVEs, so the spread shows stability across network layouts, not across years." : "These are synthetic records: they show the pipeline works, not real-world performance.");
+    return parts.join(" ");
+  };
   const draw = b => {
-    const winner = order.reduce((a,s)=>at(s,b).coverage_mean > at(a,b).coverage_mean ? s : a);
+    const winner = order.reduce((a,s)=>atM(s,b).coverage_mean > atM(a,b).coverage_mean ? s : a);
+    const ml = order.filter(s => s.startsWith("ml_"));
     const extended = k => whatif.extended.find(r=>r.strategy===k).ext_pct_mean;
     const checks = [
-      [M.random_forest.pr_auc > M.cvss_baseline.pr_auc && M.random_forest["recall@100"] > M.cvss_baseline["recall@100"],"Random Forest exceeds CVSS-only on PR-AUC and recall@100."],
-      [order.slice(3).every(s=>at(s,b).coverage_mean > at("cvss_sorted",b).coverage_mean),"All ML strategies cover more later-exploited CVEs than CVSS-sorted at this budget."],
+      [planner.pr_auc > M.cvss_baseline.pr_auc && planner["recall@100"] > M.cvss_baseline["recall@100"], `${plannerName} exceeds CVSS-only on PR-AUC and recall@100.`],
+      [ml.every(s=>atM(s,b).coverage_mean > atM("cvss_sorted",b).coverage_mean),"All ML strategies cover more later-exploited CVEs than CVSS-sorted at this budget."],
+      ...(order.includes("epss_ilp") ? [[atM("ml_ilp",b).coverage_mean >= atM("epss_ilp",b).coverage_mean, "ML + ILP matches or beats EPSS + ILP (same optimizer, EPSS in place of our model)."]] : []),
       [at("ml_nsga2",b).gap_mean <= 5 && extended("ml_nsga2_ext") >= extended("ml_greedy"),"NSGA-II falls within 5% of ILP on linear risk and matches or exceeds Greedy on extended risk."],
-      [n>=20 && order.every(s=>Number.isFinite(at(s,b).coverage_std)), "Coverage includes a mean and standard deviation across at least 20 inventories."]
+      [n>=20 && order.every(s=>Number.isFinite(atM(s,b).coverage_std)), "Coverage includes a mean and standard deviation across at least 20 inventories."]
     ];
-    $("#e-finding").innerHTML = `<b>${STRAT[winner].name}</b> covers <mark>${pc(at(winner,b).coverage_mean,1)}</mark> of later-exploited CVEs at a ${b*100}% budget.`;
+    $("#e-finding").innerHTML = finding(winner, b);
+    $("#e-cov-h").textContent = metric === "exposure" ? "% of exposures patched (each fix once)" : "% of later-KEV host–CVE instances covered";
+    $("#e-honest").innerHTML = honest(b);
     $("#criteria").innerHTML=checks.map(([ok,label])=>`<li><b>${ok?"✓":"✗"}</b> ${label}</li>`).join("");
     const rows = k => order.map(s => { const r = at(s, b); return { label: STRAT[s].name + (k==="coverage" && s===winner ? " · highest" : ""), value: r[k + "_mean"] ?? r[k], err: r[k + "_std"], color: STRAT[s].color, hi: k === "coverage" && s===winner }; });
-    coverageGroups($("#e-cov"), budgets, order, at, b);
+    coverageGroups($("#e-cov"), budgets, order, atM, b);
     BarChart($("#e-res"), { fmt: v => nf(v, 0), rows: rows("residual") });
     BarChart($("#e-gap"), { fmt: v => pc(v, 2), rows: ["ml_greedy", "ml_ilp", "ml_nsga2"].map(s => ({ label: STRAT[s].name, value: at(s, b).gap_mean, color: STRAT[s].color })) });
     BarChart($("#e-rt"), { fmt: v => nf(v, 2) + " s", rows: ["ml_greedy", "ml_ilp", "ml_nsga2"].map(s => ({ label: STRAT[s].name, value: at(s, b).runtime_mean, color: STRAT[s].color })) });
   };
-  $$("#e-b button").forEach(bt => bt.onclick = () => { $$("#e-b button").forEach(x => press(x,x === bt)); draw(+bt.dataset.b); }); draw(0.2);
-  const ser = k => order.map((s,i) => ({ dash:["2 5","7 4","","2 4","","9 4"][i], name: STRAT[s].name, color: STRAT[s].color, width: s.startsWith("ml") ? 2.8 : 1.8, pts: cmp.curves.filter(r => r.strategy === s).map(r => [r.budget_pct, r[k]]) }));
-  LineChart($("#e-c1"), { series: ser("coverage_pct"), xlabel: "Budget (% of total patch cost)", ylabel: "% covered", xmax: 40, ymax: 100, xfmt: v => nf(v, 0), yfmt: v => nf(v, 0) });
+  let budget = 0.2;
+  $$("#e-b button").forEach(bt => bt.onclick = () => { $$("#e-b button").forEach(x => press(x,x === bt)); budget = +bt.dataset.b; draw(budget); });
+  $$("#e-m button").forEach(bt => bt.onclick = () => { $$("#e-m button").forEach(x => press(x,x === bt)); metric = bt.dataset.m; draw(budget); drawCurves(); });
+  draw(budget);
+  const ser = k => order.map((s,i) => ({ dash:["2 5","7 4","","4 3","2 4","","9 4"][i], name: STRAT[s].name, color: STRAT[s].color, width: s.startsWith("ml") ? 2.8 : 1.8, pts: cmp.curves.filter(r => r.strategy === s).map(r => [r.budget_pct, r[k]]) }));
+  const drawCurves = () => LineChart($("#e-c1"), { series: ser(metric === "exposure" && cmp.curves.some(r => r.exposure_coverage_pct != null) ? "exposure_coverage_pct" : "coverage_pct"), xlabel: "Budget (% of total patch cost)", ylabel: "% covered", xmax: 40, ymax: 100, xfmt: v => nf(v, 0), yfmt: v => nf(v, 0) });
+  drawCurves();
   LineChart($("#e-c2"), { series: ser("residual_risk"), xlabel: "Budget (% of total patch cost)", ylabel: "Residual risk", xmax: 40, xfmt: v => nf(v, 0) });
 };
 
@@ -193,13 +219,13 @@ PAGES.extend.render = async (v, token) => {
 /* ============================== 11. LIMITS & ROADMAP ============================== */
 PAGES.roadmap.render = v => {
   const ph = (n, name, items) => `<details class="phase" open><summary><span class="mono" style="font-size:22px;color:var(--acc)">${n}</span><span class="small mut">${name}</span></summary><ul>${items.map(([d, t]) => `<li class="${d}">${t}</li>`).join("")}</ul></details>`;
-  v.innerHTML = head({ kick: "Step 12 · Limits & roadmap", title: "Methods & limitations", lede: "Phase <mark>2</mark> tests the model, simulator and optimizers on synthetic records.<sup>1</sup> The next phase repeats the evaluation with observed vulnerability data.<sup>2</sup>",
+  v.innerHTML = head({ kick: "Step 12 · Limits & roadmap", title: "Methods & limitations", lede: REAL() ? "The model, simulator and optimizers are evaluated on <mark>real</mark> NVD, CISA KEV and EPSS records.<sup>1</sup> Hosts, patch costs and network topology are still simulated.<sup>2</sup>" : "This view serves the <mark>synthetic</mark> study.<sup>1</sup> The real NVD, CISA KEV and EPSS evaluation is served with python server.py --dataset real.<sup>2</sup>",
     explain: { what: "A three-phase view of the build, an explicit list of what is simulated, and what we do not claim.", why: "Examiners reward clear scoping and an honest account of limitations far more than inflated claims.", say: "Close with the 'what we do not claim' card, then the Phase 3 list as the plan for the remaining weeks." } }) +
     `<div class="grid g21"><div class="card"><h3>Three phases</h3>
     ${ph("Phase 1", "Foundations", [["done", "Data schema, labels, time-based split, censoring"], ["done", "Baseline models + calibrated Random Forest"], ["done", "Simulator, risk and cost formulas"], ["done", "Greedy, ILP and NSGA-II with constraints"]])}
     ${ph("Phase 2", "This demo", [["done", "20-inventory time-machine backtest vs Random / CVSS / EPSS"], ["done", "Attack-path extension (non-linear) and cost-noise robustness"], ["done", "Cost-ratio sensitivity, calibration, per-CVE explanations"], ["done", "Interactive offline demo with section-by-section navigation"], ["done", "Gradient-boosting model alongside DT / RF"]])}
-    ${ph("Phase 3", "To finish", [["next", "Replace the synthetic generator with real NVD + CISA KEV + EPSS downloads, document formats, retrain, re-run every result"], ["next", "SHAP values (replace the occlusion explanation) and XGBoost"], ["next", "Sensitivity analysis over exposure weights and effort-hour assumptions"], ["next", "Optional: Exploit-DB feature, live NVD feed with cached fallback"], ["next", "Final report, slides and viva rehearsal"]])}</div>
-    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Simulated in this prototype</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)"><li>The CVE corpus, KEV labels and EPSS scores (real schema)</li><li>The network inventory and every patch cost</li><li>The attack topology (internet → DMZ → internal)</li></ol></div>
-    <aside class="footnotes"><h3>Method notes</h3><ol><li>The synthetic KEV label uses a 365-day window after publication.</li><li>KEV records observed exploitation. A missing entry cannot establish that a CVE was never exploited.</li></ol></aside>
-    <div class="card"><h3>What we do not claim</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)"><li>No real-world accuracy numbers — data is synthetic</li><li>No new algorithm: DT, RF, isotonic calibration, ILP and NSGA-II are all existing methods; the contribution is the combination and the backtest</li><li>ILP is optimal on the basic problem; the GA's value is the Pareto front and non-linear objectives</li><li>No scanning of real networks, no automatic patching, no zero-day prediction</li></ol></div></div></div>`;
+    ${ph("Phase 3", "Real data and deployment", [["done", "Real NVD + CISA KEV + EPSS downloads, KEV-observability filter, retraining and every result re-run"], ["done", "Forest + EPSS stacking; EPSS + ILP baseline isolating model from optimizer"], ["done", "Version-aware matching with NVD CPE ranges, scanner-findings import, measured effort and prerequisites"], ["done", "Team mode: sign-in, workspace roles, HTTPS, backups, background solver workers"], ["next", "Scoring CVEs newer than the labelled period, and a scheduled data refresh"], ["next", "SHAP values (replace the occlusion explanation) and XGBoost"], ["next", "Sensitivity analysis over exposure weights and effort-hour assumptions"], ["next", "Final report, slides and viva rehearsal"]])}</div>
+    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Simulated in this evaluation</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)">${REAL() ? "" : "<li>The CVE corpus, KEV labels and EPSS scores (real schema)</li>"}<li>The network inventory and every patch cost (unless an uploaded inventory supplies them)</li><li>The attack topology (internet → DMZ → internal)</li></ol></div>
+    <aside class="footnotes"><h3>Method notes</h3><ol><li>${REAL() ? "Records come from NVD, the CISA KEV catalog and EPSS; the label uses a 365-day window after publication, and only CVEs whose window overlaps the KEV catalog are kept." : "The synthetic KEV label uses a 365-day window after publication."}</li><li>KEV records observed exploitation. A missing entry cannot establish that a CVE was never exploited.</li></ol></aside>
+    <div class="card"><h3>What we do not claim</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)"><li>${REAL() ? "No production results: real-data numbers come from one test year on simulated networks" : "No real-world accuracy numbers — this view serves the synthetic data"}</li><li>No new algorithm: DT, RF, isotonic calibration, ILP and NSGA-II are all existing methods; the contribution is the combination and the backtest</li><li>ILP is optimal on the basic problem; the GA's value is the Pareto front and non-linear objectives</li><li>No scanning of real networks, no automatic patching, no zero-day prediction</li></ol></div></div></div>`;
 };

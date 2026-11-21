@@ -60,7 +60,7 @@ PAGES.replay.render = (view,token) => {
       <p class="caption replay-caption">The display reviews CVSS-first by severity and the ILP selection by modelled benefit. When dependencies are on, prerequisites appear first. Shared and unique labels compare the two complete plans.</p>
       <div class="replay-lanes">${lanes.map(({plan},i)=>`<section class="replay-lane" data-lane="${i}"><header><h3>${STRAT[plan.strategy].name}</h3><span class="lane-hours"></span></header>
         <div class="lane-meter"><i></i></div><p class="lane-count"></p><div class="lane-table"></div></section>`).join("")}</div>
-      <div class="outcome"><div><h3>Later-exploitation outcomes</h3><p class="sub">${shared} patches appear in both completed plans. Outcomes use the study’s synthetic later-KEV labels.</p></div>
+      <div class="outcome"><div><h3>Later-exploitation outcomes</h3><p class="sub">${shared} patches appear in both completed plans. Outcomes use the study’s ${REAL() ? "real CISA KEV" : "synthetic later-KEV"} labels.</p></div>
         <button class="btn ghost" id="reveal-outcome">Reveal outcomes</button><div class="outcome-values" aria-live="polite"></div></div>`;
     const play=output.querySelector("#replay-play"), slider=output.querySelector("#review-step"), diff=output.querySelector("#only-diff");
     const reveal=output.querySelector("#reveal-outcome"), results=output.querySelector(".outcome-values");

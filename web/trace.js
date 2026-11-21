@@ -34,7 +34,7 @@ async function traceCve(card, svg) {
     // No travelling token: list every reading instead.
     value.innerHTML = `${esc(c.cve_id)}<small>One CVE from the current plan, stage by stage</small>`;
     button.remove();
-    ticket.insertAdjacentHTML("afterend", `<ol class="trace-list">${readings.map(([a, b], i) => `<li><b>${esc(STAGES[i].t.split(" · ")[1])}:</b> ${a}. <span class="mut">${b}</span></li>`).join("")}</ol>`);
+    ticket.insertAdjacentHTML("afterend", `<ol class="trace-list">${readings.map(([a, b], i) => `<li><b>${esc(STAGES()[i].t.split(" · ")[1])}:</b> ${a}. <span class="mut">${b}</span></li>`).join("")}</ol>`);
     return;
   }
 
@@ -60,7 +60,7 @@ async function traceCve(card, svg) {
     if (stage !== shown) {
       shown = stage;
       svg.querySelectorAll(".stage").forEach((g, j) => g.classList.toggle("traced", j === stage));
-      stageLabel.textContent = `Stage ${stage + 1} · ${STAGES[stage].t.split(" · ")[1]}`;
+      stageLabel.textContent = `Stage ${stage + 1} · ${STAGES()[stage].t.split(" · ")[1]}`;
       value.innerHTML = `${readings[stage][0]}<small>${readings[stage][1]}</small>`;
       steps.forEach((el, j) => el.classList.toggle("on", j <= stage));
     }

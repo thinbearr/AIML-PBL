@@ -247,14 +247,15 @@ function coverageGroups(host, budgets, strategies, results, selected) {
   trackChartWidth(host, () => coverageGroups(host, budgets, strategies, results, selected));
   host.innerHTML = "";
   const width = Math.max(290,host.clientWidth), height=215, top=24, base=174, left=35;
-  const groupWidth=(width-left-5)/budgets.length, step=groupWidth/7;
+  const groupWidth=(width-left-5)/budgets.length, step=groupWidth/(strategies.length+1);
   const svg=S("svg",{viewBox:`0 0 ${width} ${height}`,width:"100%",role:"group","aria-label":"Coverage by patch budget and strategy, with standard deviation whiskers"},host);
   const y = v=>base-v/100*(base-top);
   for(const tick of [0,25,50,75,100]){
     S("line",{x1:left,x2:width,y1:y(tick),y2:y(tick),class:"ax"},svg);
     S("text",{x:left-4,y:y(tick)+4,"text-anchor":"end"},svg).textContent=tick;
   }
-  const codes=["R","C","E","G","I","N"];
+  const CODE={random:"R",cvss_sorted:"C",epss_sorted:"E",epss_ilp:"P",ml_greedy:"G",ml_ilp:"I",ml_nsga2:"N"};
+  const codes=strategies.map(s=>CODE[s]||s.slice(0,1).toUpperCase());
   budgets.forEach((b,j)=>{
     const start=left+j*groupWidth+step/2;
     if (b===selected) {
@@ -263,13 +264,13 @@ function coverageGroups(host, budgets, strategies, results, selected) {
     strategies.forEach((strategy,i)=>{
       const r=results(strategy,b), mean=r.coverage_mean, sd=r.coverage_std;
       const x=start+(i+.5)*step, color=STRAT[strategy].color;
-      const bar=S("rect",{x:x-step*.4,y:y(mean),width:step*.8,height:base-y(mean),fill:i<3?inkPattern(svg,`cov-${j}-${i}`,color):color},svg);
+      const bar=S("rect",{x:x-step*.4,y:y(mean),width:step*.8,height:base-y(mean),fill:!strategy.startsWith("ml_")?inkPattern(svg,`cov-${j}-${i}`,color):color},svg);
       bindMark(bar, `${STRAT[strategy].name} · ${100*b}% budget · ${pc(mean)} coverage ±${nf(sd,1)}`);
       const high=y(mean+sd),low=y(mean-sd);
       S("path",{d:`M${x} ${high}V${low}m-2 0h4M${x-2} ${high}h4`,stroke:"var(--ink)",fill:"none"},svg);
       S("text",{x,y:base+13,"text-anchor":"middle",style:"font-size:11px"},svg).textContent=codes[i];
     });
-    S("text",{x:start+3*step,y:base+33,"text-anchor":"middle",style:b===selected?"font-weight:bold;fill:var(--ink)":""},svg).textContent=b*100+"% budget";
+    S("text",{x:start+strategies.length/2*step,y:base+33,"text-anchor":"middle",style:b===selected?"font-weight:bold;fill:var(--ink)":""},svg).textContent=b*100+"% budget";
   });
   const key=document.createElement("p");key.className="group-key";
   key.textContent=strategies.map((s,i)=>codes[i]+" · "+STRAT[s].name).join("     "); host.appendChild(key);

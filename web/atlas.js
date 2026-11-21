@@ -7,7 +7,7 @@ const ATLAS_TIERS = [
 
 function coverMap() {
   return `<figure class="atlas" aria-label="Interactive schematic of network exposure tiers">
-    <figcaption><span class="plate-code">FIG. 01</span><strong>Exposure atlas</strong><span class="atlas-kind">Synthetic · schematic</span></figcaption>
+    <figcaption><span class="plate-code">FIG. 01</span><strong>Exposure atlas</strong><span class="atlas-kind">Simulated topology · schematic</span></figcaption>
     <div class="atlas-screen" tabindex="0" role="group" aria-label="Exposure relief. Drag horizontally or use the arrow keys to rotate.">
       <canvas aria-hidden="true" width="550" height="330"></canvas>
       <svg viewBox="0 0 550 330" role="group" aria-label="Select an exposure tier">

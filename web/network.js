@@ -145,6 +145,7 @@ function renderPatchStory(story,data,plan,selectedIds) {
     ml_ilp:"ILP maximizes the combined benefit of the patch set within the budget and downtime limits.",
     cvss_sorted:`This strategy considers the highest CVSS on each candidate patch. This patch’s maximum is ${nf(p.max_cvss,1)}.`,
     epss_sorted:`This strategy considers total EPSS across the patch’s CVEs. Here that sum is ${nf(p.sum_epss,3)}.`,
+    epss_ilp:"The same ILP as our model, scoring each patch with EPSS instead of the exploit model.",
     ml_greedy:"Greedy prioritizes benefit per hour and checks whether a patch and its required prerequisites fit.",
     ml_nsga2:"The genetic search selects a feasible combination of patches from its effort–risk trade-off curve.",
     random:"The random baseline visits patches in seeded random order and includes those that fit."

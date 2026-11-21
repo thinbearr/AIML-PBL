@@ -6,7 +6,8 @@ const ST = { meta: null, plan: null, strategies: null, pct: 20, strategy: "ml_il
 const STRAT = {
   random: { name: "Random", color: "var(--mut)", desc: "Lower bound. Picks patches blindly until the budget is spent." },
   cvss_sorted: { name: "CVSS-sorted", color: "var(--ink2)", desc: "What most teams do today: highest CVSS severity first." },
-  epss_sorted: { name: "EPSS-sorted", color: "var(--ink)", desc: "Public exploit predictor (a competing baseline, never a feature)." },
+  epss_sorted: { name: "EPSS-sorted", color: "var(--ink)", desc: "Public exploit predictor: patches ranked by total EPSS, ignoring cost." },
+  epss_ilp: { name: "EPSS + ILP", color: "var(--ink2)", desc: "Same optimizer and risk model with EPSS in place of our model: the fair model-vs-model baseline." },
   ml_greedy: { name: "ML + Greedy", color: "var(--acc)", desc: "Our risk model; ranks patches by benefit ÷ cost." },
   ml_ilp: { name: "ML + ILP", color: "var(--acc)", desc: "Our risk model; exact optimum for the linear budget problem." },
   ml_nsga2: { name: "ML + NSGA-II", color: "var(--acc)", desc: "Our risk model; genetic search, handles non-linear extensions." },
@@ -31,13 +32,22 @@ const ic = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" f
 
 const bulletinMark = '<img class="bulletin-logo" src="/bulletin-mark.svg" width="38" height="38" alt="">';
 
-async function api(path, params = {}) {
+async function api(path, params = {}, method = "GET") {
   const u = new URL(path, location.origin);
-  for (const k in params) u.searchParams.set(k, params[k]);
-  const r = await fetch(u), j = await r.json();
-  if (j.error) throw new Error(j.error);
+  const options = {method};
+  if (method === "POST") {
+    options.headers = {"Content-Type": "application/json"};
+    options.body = JSON.stringify(params);
+  } else {
+    for (const k in params) u.searchParams.set(k, params[k]);
+  }
+  const r = await fetch(u, options), j = await r.json();
+  if (r.status === 401 && j.login && typeof showSignIn === "function") showSignIn(path === "/api/login" ? "" : j.error);
+  if (!r.ok) throw new Error(j.error || `Request failed (HTTP ${r.status})`);
   return j;
 }
+/* The served study: "real" (NVD + CISA KEV + EPSS) or "synthetic". Page copy follows it. */
+const REAL = () => ST.meta?.dataset === "real";
 const budgetPercent = value => Number(value.toFixed(2)).toString();
 const planParams = () => ({ strategy: ST.strategy, pct: ST.pct, dt: ST.dt, deps: ST.deps ? 1 : 0, ext: ST.ext ? 1 : 0, inventory_id:ST.meta.inventory_id });
 const debounce = (f, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
@@ -54,7 +64,7 @@ function head(p) {
     pareto:["Pareto front","A plan is non-dominated if no alternative costs less or the same and removes at least as much risk, with one strict improvement."],
     evidence:["Coverage","The share of later-exploited host–CVE instances covered by a plan."],
     upload:["Unit of observation","One inventory row links a host to an installed software product."],
-    roadmap:["Scope","The current evaluation uses synthetic CVE and KEV records."]
+    roadmap:["Scope", REAL() ? "This evaluation uses real NVD, CISA KEV and EPSS records; hosts and patch costs are simulated." : "The current evaluation uses synthetic CVE and KEV records."]
   };
   const note = notes[page.id];
   return `<header class="sectionhead report-heading">
@@ -75,7 +85,10 @@ const metricNotes = {
   "Patches selected":"Each selected patch updates a single product on one host. Open a recommended patch to inspect its benefit and cost.",
   "Effort used":"The sum of hour costs for the selected patches. Dependencies and downtime limits can leave some budget unused.",
   "Modelled risk removed":"The share of initial network risk removed by the selected patches under the linear risk calculation.",
-  "Later-exploited covered":"The share of later-exploited host–CVE instances covered by the plan. The hindsight switch reveals the measured outcome.",
+  "Later-exploited covered":"The share of host/product exposures to a later-exploited CVE that the plan patches; each fix counts once. The hindsight switch reveals the measured outcome.",
+  "Planner model PR-AUC":"Summarizes how well the planner's probability retrieves later-exploited CVEs as the threshold varies (test year).",
+  "Planner recall@100":"Of all positive test cases, this share appeared among the 100 highest-scored records.",
+  "Data sources":"Where the vulnerability records, exploitation labels and EPSS scores come from, and when they were downloaded.",
   "Solve time":"Elapsed time for the selected strategy to compute this plan.",
   "Runtime":"Elapsed time for this optimizer run at the chosen population size and generation count.",
   "Hosts":"Distinct hosts retained in the matched inventory. Each can have several installed products.",
@@ -87,7 +100,7 @@ const metricNotes = {
 };
 function kpi(label, value, sub = "", cls = "", extra = "") {
   const genetic = label.startsWith("NSGA-II @");
-  const highlight = genetic || ["RF PR-AUC","Modelled risk removed","Positive rate","Products matched"].includes(label);
+  const highlight = genetic || ["RF PR-AUC","Planner model PR-AUC","Modelled risk removed","Positive rate","Products matched"].includes(label);
   const note = genetic ? "Risk removed by the genetic solution at the selected budget." : metricNotes[label];
   const face = `<span class="v">${highlight ? `<mark>${value}</mark>` : value}</span><span class="l">${label}</span><span class="s">${sub}</span>`;
   if (!note) return `<div class="card kpi ${cls}">${face}${extra}</div>`;
@@ -183,7 +196,7 @@ function buildShell() {
     NAV.filter(p => !p.hidden).map(p => `<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span><span class="t">${p.nav}</span></a>`).join("") +
     `<span class="nav-ink" id="navink" aria-hidden="true"></span></div>
     <details class="appendices"><summary>Appendices</summary><div class="dd">${NAV.filter(p=>p.hidden).map(p=>`<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span>${p.nav}</a>`).join("")}</div></details></div>`;
-  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><span class="pill syn">Synthetic data</span><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
+  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><span class="pill syn" id="datapill">Synthetic data</span><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
   const setMode = mode => {
     setInkCursors(mode);
     document.documentElement.dataset.theme = mode;
@@ -204,6 +217,9 @@ function buildShell() {
 }
 function updatePill() {
   const m = ST.meta;
+  const real = m.dataset === "real";
+  $("#datapill").textContent = real ? "Real data · NVD + KEV + EPSS" : "Synthetic data";
+  $("#datapill").title = m.model?.data || "";
   $("#invpill").innerHTML = m.source === "upload"
     ? `${ic("net", 14)} <b style="color:var(--acc)">uploaded</b> ${esc(m.name)} · ${m.hosts} hosts · ${m.patches} patches`
     : `${ic("net", 14)} ${m.hosts} hosts · ${m.patches} patches`;
@@ -219,7 +235,7 @@ function openInventoryModal() {
   $("#m-x").onclick = closeDrawer;
   $("#m-go").onclick = async () => {
     $("#m-go").disabled = true; $("#m-go").textContent = "Generating…";
-    try { ST.meta = await api("/api/inventory", { seed: $("#m-seed").value, hosts: $("#m-hosts").value }); ST.plan = null; ST.strategies = null; updatePill(); closeDrawer(); toast(`New inventory: ${ST.meta.hosts} hosts, ${ST.meta.patches} patches`); route(true); }
+    try { ST.meta = await api("/api/inventory", { seed: $("#m-seed").value, hosts: $("#m-hosts").value, inventory_id: ST.meta.inventory_id }, "POST"); ST.plan = null; ST.strategies = null; updatePill(); closeDrawer(); toast(`New inventory: ${ST.meta.hosts} hosts, ${ST.meta.patches} patches`); route(true); }
     catch (e) { toast("Error: " + e.message); closeDrawer(); }
   };
 }
@@ -282,7 +298,15 @@ window.addEventListener("hashchange", () => route());
 /* ---------- boot ---------- */
 async function boot() {
   buildShell();
+  let session = { team: false };
+  try { session = await api("/api/session"); } catch {}
+  if (session.team && !session.user) { showSignIn(); return; }
+  if (session.team) accountMenu(session);
+  if (session.team && !session.workspace) {
+    $("#view").innerHTML = `<div class="card"><h2>No workspace yet</h2><p>Create one with the workspace menu above, or ask an owner to add you to theirs.</p></div>`;
+    return;
+  }
   try { ST.meta = await api("/api/meta"); ST.dt = Math.round(ST.meta.downtime_default); updatePill(); }
-  catch (e) { $("#view").innerHTML = `<div class="card"><h2>Server not reachable</h2><p>${esc(e.message)}</p></div>`; return; }
+  catch (e) { if (signInShown) return; $("#view").innerHTML = `<div class="card"><h2>Server not reachable</h2><p>${esc(e.message)}</p></div>`; return; }
   route();
 }
