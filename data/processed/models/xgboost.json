@@ -1,0 +1,19 @@
+{
+  "key": "xgboost",
+  "name": "XGBoost",
+  "classifier": "XGBClassifier",
+  "uses_cysecbert_text": false,
+  "standardised_inputs": false,
+  "features": 146,
+  "metrics": {
+    "fold_a_pr_auc": 0.10494605014007188,
+    "val_pr_auc": 0.10613072522180407,
+    "selection_score": 0.10553838768093798,
+    "pr_auc": 0.09102544936663207,
+    "recall@100": 0.13636363636363635,
+    "brier_raw": 0.033996010584337766,
+    "brier_calibrated": 0.01636736676995312
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

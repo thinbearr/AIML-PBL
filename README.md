@@ -1,11 +1,155 @@
-# Cost-Sensitive, Exploit-Aware Vulnerability Prioritization — Phase 2 prototype
+# Cost-Sensitive, Exploit-Aware Vulnerability Prioritization
 
-Implements the pipeline from `Project-Synopsis.pdf` end to end (RVCE IS353IA, 1RV24IS067 / 1RV24IS069) and a
-**live-demo website that explains the whole project** while it runs.
+Implements the pipeline from `Project-Synopsis.pdf` end to end (RVCE IS353IA, 1RV24IS067 / 1RV24IS069): predict which
+CVEs will be exploited, turn that into risk per host and patch, and choose the patches that remove the most risk
+within a limited budget of patch hours. A **live website explains and runs the whole project**.
 
-> **Two study datasets.** `synthetic` (the default, bundled) and `real` (built from NVD, CISA KEV and EPSS downloads,
-> see [Real data](#real-data)). The server reports which one it serves in `/api/health` and the top bar. Synthetic
-> results show the pipeline works; only the real dataset says anything about real-world performance.
+> **Two study datasets.** `real` (NVD + CISA KEV + EPSS, the main study) and `synthetic` (a generated stand-in kept
+> for comparison). The server reports which one it serves in `/api/health` and the top bar; `start.bat` serves the
+> real study when it is built.
+
+## Project context (read this first)
+
+This section is the full picture for a new team member or an AI assistant working on the repository. Details and
+commands follow in the later sections.
+
+### The problem and the approach
+
+Teams patch by CVSS severity, but CVSS barely predicts which vulnerabilities get exploited (PR-AUC 0.010 on 2024 CVEs,
+where random is ~0.005). The project:
+
+1. **Predicts** P(a CVE is added to the CISA KEV catalog within 365 days of publication), from information available
+   when the CVE is published (CVSS vector, CWE, vendor/product, description) plus EPSS as it was known then.
+2. **Translates** that into risk: a patch = update product P on host H. Its benefit is
+   `criticality × exposure weight × P(at least one of its CVEs is exploited)`, each CVE weighted by C/I/A impact. Its
+   cost is effort hours plus a downtime penalty.
+3. **Optimizes:** choose patches under a budget of hours, a downtime window and prerequisites (an app patch may need
+   the host's OS patch first). Strategies: Random, CVSS-sorted, EPSS-sorted, EPSS + ILP, ML + Greedy, ML + ILP
+   (exact, scipy HiGHS), ML + NSGA-II (genetic, hand-written).
+4. **Backtests:** 20 simulated networks built from the held-out test-year CVEs; a plan is scored on how many
+   exposures to CVEs that *actually* entered KEV later it patched.
+
+### What is live right now
+
+| Piece | Current choice |
+|---|---|
+| Served study | `real` (`start.bat`, or `python server.py --dataset real`) |
+| Planner probability (real) | **XGBoost** on 146 publication-time features, **stacked with the EPSS percentile** by a 3-parameter logistic regression → test PR-AUC **0.314** |
+| How XGBoost was chosen | Rolling temporal validation: best mean PR-AUC over 2022 and 2023 (never the 2024 test year) |
+| CySecBERT | Trained and evaluated; RF + CySecBERT is the **best model on 2024** (0.206 alone, 0.408 stacked with EPSS) but is **not** the planner, because selection does not look at the test year. See *Open decisions* |
+| Planner probability (synthetic) | Logistic regression (calibrated), chosen by the same rule |
+| Optimizer default | ML + ILP at 20% of total patch hours, 25% downtime window, dependencies on |
+
+### How we got here (decisions and why)
+
+1. **Started synthetic.** The first prototype generated 15,000 fake CVEs with the real schema. That proved the
+   pipeline but said nothing about reality.
+2. **Real data.** `src/ingest_real.py` downloads NVD 2019–2024 (149,281 CVEs with CVSS v3, including CPE version
+   ranges), the CISA KEV catalog and EPSS history from its launch (2021-04-14). An NVD API key (in the git-ignored
+   `.env`, only used for downloading) raises NVD's rate limit tenfold.
+3. **Label bias found and fixed.** KEV launched on 2021-11-03, so a 2019 CVE could never be labelled exploited within
+   a year (2019 had 0 positives out of 17,305). CVEs whose label window does not overlap the KEV catalog are dropped:
+   116,369 CVEs remain, 581 exploited (0.50%).
+4. **EPSS leakage fixed.** EPSS counts only if published within 31 days of the CVE. A later snapshot already reflects
+   exploitation that happened after the decision.
+5. **Risk aggregation fixed.** Patch benefit used to be the *sum* of CVE risks, so a Windows cumulative update closing
+   ~1,850 low-probability CVEs outranked everything. It is now the probability that at least one CVE is exploited.
+   Coverage is also reported per exposure (each fix counts once), not only per host–CVE instance.
+6. **Fair baseline added.** "EPSS-sorted" ignores cost, so beating it mostly measured the optimizer. **EPSS + ILP**
+   uses the same optimizer with EPSS instead of our model: the like-for-like model comparison.
+7. **EPSS stacking.** EPSS as a raw forest feature barely helped (0.154 → 0.160; its scale changed between EPSS v1/v2
+   and v3). A logistic stacker on the EPSS *percentile* plus the model's score beat both (forest + EPSS 0.374).
+8. **Deep learning: CySecBERT.** A 109.5M-parameter BERT pretrained on cybersecurity text encodes every
+   description (768 numbers, reduced to 64 components). Embedding ran on the GPU (GTX 1660 Ti, CUDA PyTorch): ~12 min
+   instead of ~2 h on CPU. XGBoost was added at the same time (synopsis Phase 3).
+9. **Model selection, revised once.** Choosing on 2023 alone picked XGBoost + CySecBERT, which fell from 0.363 to
+   0.190 on 2024. The rule became rolling validation over 2022 and 2023, decided before the final results, and the
+   revision is disclosed here because it followed a look at a test result. Rolling validation picked plain XGBoost.
+10. **Why 2024 surprised every validation rule.** 18.8% of 2024 CVEs have no product (CPE) data in NVD, versus 0% in
+    2021–2023: NVD's 2024 enrichment backlog. Models leaning on vendor/product frequency (XGBoost, gradient boosting)
+    fell from ~0.36 to ~0.19; the CySecBERT forest, which reads the description text, held up best.
+
+### Full results — real study (test year 2024, 39,629 CVEs, 149 exploited)
+
+| Model | 2022 val | 2023 val | Mean (selection) | 2024 test PR-AUC | Recall@100 | Stacked with EPSS (test) |
+|---|---|---|---|---|---|---|
+| **XGBoost** (chosen) | 0.372 | 0.355 | **0.363** | 0.187 | 0.222 | **0.314** (planner) |
+| XGBoost + CySecBERT | 0.296 | 0.363 | 0.330 | 0.190 | 0.222 | 0.327 |
+| Gradient boosting | 0.288 | 0.274 | 0.281 | 0.134 | 0.174 | 0.287 |
+| Random forest + CySecBERT | 0.154 | 0.218 | 0.186 | **0.206** | 0.228 | **0.408** |
+| Random forest | 0.146 | 0.186 | 0.166 | 0.154 | 0.208 | 0.374 |
+| CySecBERT linear probe | 0.028 | 0.064 | 0.046 | 0.040 | 0.060 | 0.266 |
+| Logistic regression | 0.023 | 0.055 | 0.039 | 0.035 | 0.054 | 0.245 |
+| Decision tree (for readable rules) | — | 0.102 | — | 0.031 | 0.121 | — |
+| EPSS alone | | | | 0.265 | 0.302 | |
+| CVSS alone | | | | 0.010 | 0.020 | |
+
+The "stacked with EPSS" column was computed for analysis after the run (the stacker fitted on 2023 for each model);
+only the planner's row is part of the pipeline. Planner Brier score 0.00304. Train 47,925 / validation 28,815 / test
+39,629 CVEs.
+
+Backtest (20 networks, % of exposures to later-exploited CVEs patched; paired per network vs EPSS + ILP):
+
+| Budget | Random | CVSS-sorted | EPSS-sorted | EPSS + ILP | ML + Greedy | ML + ILP | ML + NSGA-II | ML + ILP vs EPSS + ILP |
+|---|---|---|---|---|---|---|---|---|
+| 10% | 9.5 | 10.8 | 13.3 | 25.7 | 30.7 | **35.0** | 34.7 | +9.3 pts, wins 20/20 |
+| 20% | 19.2 | 27.0 | 24.0 | 46.5 | **50.6** | 50.5 | 49.8 | +4.0 pts, wins 20/20 |
+| 30% | 48.8 | 60.4 | 60.6 | **63.6** | 63.0 | 62.2 | 62.0 | −1.5 pts, wins 0/20 |
+
+Attack-path extension (20% budget, non-linear objective): NSGA-II 84.3% of attack-path risk removed, ILP 84.2%,
+Greedy 81.5%.
+
+### Full results — synthetic study (test 5,102 CVEs, 88 exploited)
+
+| Model | 2021 val | 2022 val | Mean | Test PR-AUC |
+|---|---|---|---|---|
+| **Logistic regression** (chosen) | 0.082 | 0.130 | **0.106** | 0.090 |
+| XGBoost | 0.105 | 0.106 | 0.106 | 0.091 |
+| Gradient boosting | 0.095 | 0.095 | 0.095 | 0.081 |
+| Random forest | 0.093 | 0.070 | 0.082 | 0.093 |
+| EPSS alone / CVSS alone | | | | 0.214 / 0.046 |
+
+Backtest at 20%: ML + ILP 31.6% of exposures, EPSS + ILP 31.4%, EPSS-sorted 22.7%, CVSS-sorted 20.7%. On synthetic data
+the model is level with EPSS; the gain comes from the optimizer. Attack-path: NSGA-II 66.5%, ILP 65.7%.
+
+### What worked and what did not
+
+* **Worked:** the ILP optimizer (doubles score-sorting at 10–20% budgets); stacking with EPSS (helps every model);
+  CySecBERT with a forest (+34% PR-AUC and the most robust to missing data); version-aware matching; the fair
+  EPSS + ILP baseline that keeps the evaluation honest.
+* **Did not:** boosted models on 2024 (data shift); linear models, including the BERT linear probe (~0.04); CVSS as a
+  predictor; the planner at a 30% budget (slightly behind EPSS + ILP); single-year validation.
+
+### Open decisions
+
+1. **Planner model.** Keep XGBoost + EPSS (selected without the test year), or add a validation stress test that
+   blanks ~20% of product fields, as in 2024, and choose the model that holds up. The second is principled, but it was
+   proposed after the 2024 problem was seen and must be disclosed if adopted. Not done yet.
+2. **CVEs newer than 2024.** The real model only knows CVEs up to 2024. Recommending patches for today's machines
+   needs scoring of newer CVEs and a scheduled data refresh.
+3. **Real-data files in Git.** Models and datasets are in Git LFS (GitHub free quota: 10 GiB storage and 10 GiB
+   download per month for the repository owner); push retrained models occasionally, not after every experiment.
+
+### Repository map
+
+| Path | What it is |
+|---|---|
+| `src/ingest_real.py`, `src/build_real.py` | Download NVD/KEV/EPSS; build `data/raw/cves_real.parquet`, version ranges and `real_manifest.json` |
+| `src/text_embed.py` | CySecBERT description embeddings (GPU when available, resumable) |
+| `src/model.py` | All models, rolling selection, EPSS stacker, out-of-fold scores, per-model export |
+| `src/simulate.py`, `src/optimize.py`, `src/evaluate.py` | Risk/cost model and network simulator, optimizers, backtest |
+| `src/inventory_import.py`, `src/versions.py` | Upload parsing: version matching, scanner findings, operational columns |
+| `src/inventory_store.py`, `src/jobs.py`, `src/planner_worker.py`, `manage.py` | Storage, accounts and roles, backups, solver workers |
+| `server.py`, `web/` | API and website |
+| `data/processed/real/model.joblib` | Bundle the server loads: featurizer, every fitted model, chosen planner model, calibrator, EPSS stacker |
+| `data/processed/real/models/<model>.joblib` + `.json` | Each trained model on its own, with a card of its scores (8 real, 5 synthetic in `data/processed/models/`) |
+| `data/processed/real/text_encoder/`, `desc_embeddings.npy` | CySecBERT weights (439 MB) and the 768-d vector of every description (179 MB) |
+| `results/real/`, `results/` | Metrics (`model_metrics.json`), backtest, calibration, robustness, Pareto results |
+| `config.yaml` | Every assumption: splits, costs, exposure weights, solver settings; `real:` holds real-study overrides |
+| `tests/` | 20 tests: HTTP integration (local and team mode, HTTPS), importer, versions, models |
+
+Common commands: `start.bat` (or `python server.py 8000 --dataset real`); `python -m unittest discover -s tests`;
+`python run_pipeline.py --dataset real` to rebuild (uses cached downloads and embeddings when present).
 
 ## Getting the code and trained models
 
@@ -248,37 +392,32 @@ local and team mode, HTTPS with a generated certificate, importer and version un
 ## What real-world use still needs
 
 1. **Evaluation breadth.** Real-data results come from one test year (2024, 149 exploited CVEs) on simulated
-   networks. A rolling evaluation over several years, and a pilot on a real asset inventory with measured patch
-   hours, would show whether the model's small edge over EPSS + ILP holds.
-2. **Product coverage.** The simulator and unversioned matching know 40 products (9% of real CVEs). Findings uploads
+   networks. Another test year, and a pilot on a real asset inventory with measured patch hours, would show whether
+   the model's edge over EPSS + ILP holds.
+2. **CVEs newer than 2024, and a refresh.** The planner only knows CVEs in the downloaded window. Live use needs
+   scoring of newer CVEs (with today's EPSS) and a scheduled re-download and retrain.
+3. **Product coverage.** The simulator and unversioned matching know 40 products (9% of real CVEs). Findings uploads
    accept any NVD product, but effort estimates are per software type unless `effort_hours` is supplied.
-3. **Frontend copy.** Several explanatory pages still describe the synthetic study in static text (for example,
-   "roughly twice as many" on the evidence page, which predates the risk-aggregation fix). The charts, tables, top-bar
-   label and API responses follow the served dataset.
 4. **Operations.** There is no self-service password reset or SSO; administrators use `manage.py`. A multi-server
    deployment needs a shared database and job queue instead of one SQLite file.
 
 ## The demo site (tabs in the menu)
 1. **The problem** – why CVSS-first fails, headline backtest result
-2. **Exploit model** – DT / RF / LogReg / Gradient boosting vs CVSS & EPSS, calibration, live FN:FP cost slider
+2. **Risk model** – every model vs CVSS and EPSS, the model-selection table (rolling validation), the CySecBERT encoder
+   and artifact sizes, calibration, live FN:FP cost slider
 3. **Network & risk** – tiered network graph, risk/cost formulas, host drill-down
-4. **Bring your own data** – upload a host/software CSV; the pipeline runs on it (terminal-style log, name matching report)
-5. **Patch planner** – live budget / strategy / downtime / dependency controls, patch table, per-patch reasoning, hindsight reveal, CSV export
-6. **Optimizer lab** – live NSGA-II with progressive Pareto front, gap to ILP, attack-path objective
-7. **Backtest evidence** – 6 strategies × 3 budgets × 20 inventories; synopsis success criteria computed live
-8. **Limits & roadmap** – what is simulated, what is not claimed, Phase 3 list
+4. **Patch planner** – live budget / strategy / downtime / dependency controls, patch table, per-patch reasoning,
+   hindsight reveal (per exposure and per host–CVE instance), CSV export
+5. **Optimizer lab** – live NSGA-II with progressive Pareto front, gap to ILP, attack-path objective
+6. **Backtest evidence** – 7 strategies × 3 budgets × 20 networks, per-fix / per-instance toggle, success criteria and
+   an honest reading computed from the results
+7. **Upload inventory** – inventory CSV (with versions) or scanner export; the match report shows how every CVE was
+   attached; sample buttons for both
+8. **Limits & roadmap** – what is simulated, what is not claimed, phase list
 
-Four more pages still exist in the code but are hidden from the menu: `#/pipeline` (How it works), `#/data`
-(Data & labels), `#/cves` (Explain a CVE) and `#/extend` (Extensions). Type that address after the port to open one.
-
-**Bring your own network (step 7):** drop in a CSV of hosts and software (`web/sample_inventory.csv` is a ready
-example; columns `host`, `software`, optional `exposure`, `criticality`). The server normalises names such as
-"Windows Server 2019" or "Apache HTTP Server 2.4.51" to the 40 supported products, reports anything it cannot match,
-attaches the model-scored open CVEs, builds the patches and dependencies, and from then on the planner, network view
-and optimizers all run on the uploaded inventory. "Reset to synthetic network" goes back. (Hindsight/KEV outcomes
-still come from the synthetic labels, so they only mean something on the synthetic network.)
-
-"New inventory" (top bar) regenerates the simulated network (seed, 200–500 hosts) and re-runs every optimizer.
+Hidden pages (type the address after the port): `#/pipeline` (How it works), `#/data` (Data & labels, with sources),
+`#/cves` (Explain a CVE), `#/extend` (Extensions), `#/replay` (Strategy replay). Every page follows the served
+dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200–500 hosts) and re-runs every optimizer.
 
 ## Code map
 | Stage | File |
@@ -287,7 +426,7 @@ still come from the synthetic labels, so they only mean something on the synthet
 | Real data: download, then join NVD + KEV + EPSS with version ranges and a manifest | `src/ingest_real.py`, `src/build_real.py` |
 | CySecBERT description embeddings (GPU if available) | `src/text_embed.py` |
 | Dataset switch (artifact paths, real-data splits) | `src/common.py`, `run_pipeline.py --dataset` |
-| LogReg / Decision Tree / Random Forest / Gradient boosting / XGBoost / CySecBERT models, rolling temporal selection, EPSS stacking, isotonic calibration | `src/model.py` |
+| LogReg / Decision Tree / Random Forest / Gradient boosting / XGBoost / CySecBERT models, rolling temporal selection, EPSS stacking, isotonic calibration, per-model export | `src/model.py` |
 | Network simulator, risk & cost model, dependencies, topology | `src/simulate.py` |
 | Random / CVSS / EPSS rankings, Greedy, ILP (scipy HiGHS), NSGA-II (numpy), attack-path objective | `src/optimize.py` |
 | Backtest, extended + robustness experiments | `src/evaluate.py` |
@@ -298,11 +437,13 @@ still come from the synthetic labels, so they only mean something on the synthet
 
 ## Phase status
 * **Phase 1 (done):** data schema, labels, models, simulator, optimizers.
-* **Phase 2 (this):** backtest on 20 inventories, attack-path extension, noise robustness, per-CVE explanations,
-  gradient boosting, interactive demo with guided walkthrough.
-* **Phase 3 (in progress):** real NVD + KEV + EPSS data and re-run of all results (done, see Real data); SHAP and XGBoost; sensitivity over
-  exposure weights / effort hours; optional Exploit-DB + live feed with cached fallback; final report, slides, viva.
+* **Phase 2 (done):** backtest on 20 inventories, attack-path extension, noise robustness, per-CVE explanations,
+  gradient boosting, interactive demo.
+* **Phase 3:** done — real NVD + KEV + EPSS data and every result re-run; XGBoost; CySecBERT text model (GPU);
+  rolling temporal model selection; EPSS stacking; version-aware and scanner-findings import; team mode, HTTPS,
+  backups. Left — SHAP explanations; sensitivity over exposure weights / effort hours; scoring newer CVEs and a data
+  refresh; final report, slides, viva.
 
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
-gradient boosting is scikit-learn's `HistGradientBoostingClassifier` (not XGBoost); per-CVE explanation uses
-occlusion (not SHAP); charts are hand-written SVG (no Plotly/Streamlit).
+gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanation uses
+group occlusion (not SHAP); charts are hand-written SVG (no Plotly/Streamlit).

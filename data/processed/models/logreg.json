@@ -1,0 +1,19 @@
+{
+  "key": "logreg",
+  "name": "Logistic regression",
+  "classifier": "LogisticRegression",
+  "uses_cysecbert_text": false,
+  "standardised_inputs": true,
+  "features": 146,
+  "metrics": {
+    "fold_a_pr_auc": 0.08215811910351702,
+    "val_pr_auc": 0.130053153460191,
+    "selection_score": 0.10610563628185402,
+    "pr_auc": 0.08953825901168798,
+    "recall@100": 0.14772727272727273,
+    "brier_raw": 0.10912637231420035,
+    "brier_calibrated": 0.01674566296787946
+  },
+  "chosen_for_planner": true,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

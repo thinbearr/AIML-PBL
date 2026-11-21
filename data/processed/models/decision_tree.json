@@ -1,0 +1,19 @@
+{
+  "key": "decision_tree",
+  "name": "Decision tree",
+  "classifier": "DecisionTreeClassifier",
+  "uses_cysecbert_text": false,
+  "standardised_inputs": false,
+  "features": 146,
+  "metrics": {
+    "fold_a_pr_auc": null,
+    "val_pr_auc": 0.03537709621287738,
+    "selection_score": null,
+    "pr_auc": 0.036283658315892156,
+    "recall@100": 0.022727272727272728,
+    "brier_raw": 0.17465658258555905,
+    "brier_calibrated": 0.01670349624743967
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

@@ -1,0 +1,19 @@
+{
+  "key": "random_forest",
+  "name": "Random Forest",
+  "classifier": "RandomForestClassifier",
+  "uses_cysecbert_text": false,
+  "standardised_inputs": false,
+  "features": 146,
+  "metrics": {
+    "fold_a_pr_auc": 0.09288004426522596,
+    "val_pr_auc": 0.07015365917890086,
+    "selection_score": 0.08151685172206341,
+    "pr_auc": 0.09331871936980185,
+    "recall@100": 0.14772727272727273,
+    "brier_raw": 0.02342194352028387,
+    "brier_calibrated": 0.01636583109657369
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

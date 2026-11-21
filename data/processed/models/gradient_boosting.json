@@ -1,0 +1,19 @@
+{
+  "key": "gradient_boosting",
+  "name": "Gradient boosting",
+  "classifier": "HistGradientBoostingClassifier",
+  "uses_cysecbert_text": false,
+  "standardised_inputs": false,
+  "features": 146,
+  "metrics": {
+    "fold_a_pr_auc": 0.09540967653873648,
+    "val_pr_auc": 0.09542090643649666,
+    "selection_score": 0.09541529148761657,
+    "pr_auc": 0.08145743256447473,
+    "recall@100": 0.125,
+    "brier_raw": 0.06828279350930706,
+    "brier_calibrated": 0.016497658453401627
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

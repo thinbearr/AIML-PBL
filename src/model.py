@@ -118,6 +118,27 @@ class PlannerModel:
         return self.clf.predict_proba(X)[:, 1]
 
 
+def export_models(fitted, metrics, proc):
+    """Save every trained model on its own: models/<key>.joblib (a PlannerModel: classifier + scaler + text PCA) and
+    models/<key>.json (its scores, features and how to use it). model.joblib keeps the full bundle the server loads."""
+    out = proc / "models"
+    out.mkdir(parents=True, exist_ok=True)
+    planner = metrics.get("planner", {})
+    for key, pm in fitted.items():
+        joblib.dump(pm, out / f"{key}.joblib")
+        m = metrics.get(key, {})
+        card = {"key": key, "name": NAMES.get(key, key), "classifier": type(pm.clf).__name__,
+                "uses_cysecbert_text": pm.uses_text, "standardised_inputs": pm.scaler is not None,
+                "features": m.get("features"),
+                "metrics": {k: m.get(k) for k in ("fold_a_pr_auc", "val_pr_auc", "selection_score", "pr_auc",
+                                                  "recall@100", "brier_raw", "brier_calibrated")},
+                "chosen_for_planner": planner.get("base_model") == key,
+                "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); "
+                         "p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"}
+        (out / f"{key}.json").write_text(json.dumps(card, indent=2), encoding="utf-8")
+    return out
+
+
 def load_embeddings(ds, cve_ids):
     """CySecBERT description vectors (src/text_embed.py) in the order of cve_ids, or None if not computed."""
     f, fid = ds.proc / "desc_embeddings.npy", ds.proc / "desc_embedding_ids.npy"
@@ -316,6 +337,7 @@ def main(name=None):
     joblib.dump({"featurizer": fz, "rf": rf, "dt": specs["decision_tree"][0], "iso": calibrators[best],
                  "planner": planner, "stack": stacker, "models": fitted},
                 PROC / "model.joblib")
+    export_models(fitted, metrics, PROC)
 
     print(f"[model] planner = {metrics['planner']['name']} (chosen by rolling temporal validation)")
     print(f"[model] test-period metrics ({ds.label})")

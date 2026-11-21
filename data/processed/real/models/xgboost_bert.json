@@ -1,0 +1,19 @@
+{
+  "key": "xgboost_bert",
+  "name": "XGBoost + CySecBERT",
+  "classifier": "XGBClassifier",
+  "uses_cysecbert_text": true,
+  "standardised_inputs": false,
+  "features": 210,
+  "metrics": {
+    "fold_a_pr_auc": 0.2962036557555476,
+    "val_pr_auc": 0.3628277755514157,
+    "selection_score": 0.32951571565348164,
+    "pr_auc": 0.1903090451276832,
+    "recall@100": 0.2214765100671141,
+    "brier_raw": 0.004436538268756879,
+    "brier_calibrated": 0.0036176218444856317
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

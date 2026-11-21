@@ -1,0 +1,19 @@
+{
+  "key": "rf_bert",
+  "name": "Random Forest + CySecBERT",
+  "classifier": "RandomForestClassifier",
+  "uses_cysecbert_text": true,
+  "standardised_inputs": false,
+  "features": 210,
+  "metrics": {
+    "fold_a_pr_auc": 0.15356080826562563,
+    "val_pr_auc": 0.21804176771026454,
+    "selection_score": 0.1858012879879451,
+    "pr_auc": 0.2057590777191651,
+    "recall@100": 0.22818791946308725,
+    "brier_raw": 0.003411203916207561,
+    "brier_calibrated": 0.003329303515588487
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}

@@ -1,0 +1,19 @@
+{
+  "key": "bert_logreg",
+  "name": "CySecBERT linear probe",
+  "classifier": "LogisticRegression",
+  "uses_cysecbert_text": true,
+  "standardised_inputs": true,
+  "features": 210,
+  "metrics": {
+    "fold_a_pr_auc": 0.027770051218172106,
+    "val_pr_auc": 0.0637474110380614,
+    "selection_score": 0.04575873112811676,
+    "pr_auc": 0.03957863338159042,
+    "recall@100": 0.06040268456375839,
+    "brier_raw": 0.07669203877627438,
+    "brier_calibrated": 0.0037051572496328306
+  },
+  "chosen_for_planner": false,
+  "usage": "pm = joblib.load(path); X = pm.matrix(featurizer.transform(cves_df), embeddings_or_None); p = pm.raw(X)  # featurizer = joblib.load('model.joblib')['featurizer']"
+}
