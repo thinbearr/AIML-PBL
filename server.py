@@ -1,18 +1,30 @@
-"""Local offline demo server for the project (standard library + project deps).
-Run:  python server.py   ->  http://localhost:8000      (python server.py 8080 --no-browser)
+"""Demo and planning server for the project (standard library HTTP + project deps).
+
+Local use:   python server.py                         -> http://127.0.0.1:8000, one workspace per browser
+Real data:   python server.py --dataset real          (after python run_pipeline.py --dataset real)
+Team use:    python server.py --team --host 0.0.0.0 --certfile cert.pem --keyfile key.pem --backup-dir backups
+             (create accounts first with python manage.py add-user NAME)
+Run python server.py --help for every option.
 """
-import io
+import argparse
+import hashlib
 import json
+import logging
 import mimetypes
-import re
+import os
+import sqlite3
+import ssl
 import sys
 import threading
 import time
 import webbrowser
-from uuid import uuid4
+from collections import OrderedDict, defaultdict
+from concurrent.futures import Future
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+from uuid import uuid4
 
 import joblib
 import numpy as np
@@ -21,33 +33,108 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT / "src"))
-from common import PROC, RES, RAW, load_config  # noqa: E402
+from common import dataset, load_config  # noqa: E402
 import model as model_mod  # noqa: E402,F401  (needed to unpickle the featurizer)
-from simulate import IMPACT, build_inventory, build_from_table, load_scored  # noqa: E402
+import planner_worker  # noqa: E402
 from data_synth import PRODUCTS  # noqa: E402
-from optimize import (Problem, select_random, select_by_score, select_greedy, select_ilp,  # noqa: E402
-                      select_nsga2, pick_from_front, build_ext, ext_benefit)
+from inventory_import import parse as parse_inventory  # noqa: E402
+from inventory_store import AuthError, Forbidden, InventoryChanged, InventoryStore  # noqa: E402
+from jobs import Busy, Jobs, SolverPool  # noqa: E402
+from optimize import build_ext, ext_benefit, pick_from_front  # noqa: E402
+from simulate import IMPACT, build_from_items, build_inventory  # noqa: E402
+from versions import RangeIndex  # noqa: E402
 
-cfg = load_config()
-LOCK = threading.RLock()
-STRATS = ["random", "cvss_sorted", "epss_sorted", "ml_greedy", "ml_ilp", "ml_nsga2"]
+STRATS = ["random", "cvss_sorted", "epss_sorted", "epss_ilp", "ml_greedy", "ml_ilp", "ml_nsga2"]
+POOLED = {"epss_ilp", "ml_ilp", "ml_nsga2"}          # slow solvers run in the worker processes
+KNOWN = {p[0] for p in PRODUCTS}
+ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
+
+# Study data, filled by load_study(). Kept out of import time so solver worker processes (which re-import the
+# main module on Windows) stay small.
+DS = cfg = SCORED = OPEN_CVES = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
+BASE_RAW = 0.0
+POOL = SolverPool(0)
+
+
+def load_study(name=None):
+    global DS, cfg, SCORED, OPEN_CVES, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
+    DS = dataset(name)
+    cfg = load_config(DS.name)
+    needed = [DS.proc / "scored_cves.parquet", DS.proc / "model.joblib", DS.res / "model_metrics.json", DS.raw]
+    missing = [str(p.relative_to(ROOT)) for p in needed if not p.exists()]
+    if missing:
+        sys.exit(f"The {DS.name} study artifacts are missing ({', '.join(missing)}). "
+                 f"Run: python run_pipeline.py --dataset {DS.name}")
+    SCORED = pd.read_parquet(DS.proc / "scored_cves.parquet")
+    OPEN_CVES = SCORED[(SCORED.split == "test") & SCORED["product"].isin(KNOWN)].reset_index(drop=True)
+    RAWDF = pd.read_parquet(DS.raw).set_index("cve_id")
+    MODEL = joblib.load(DS.proc / "model.joblib")
+    MODEL_METRICS = json.loads((DS.res / "model_metrics.json").read_text(encoding="utf-8"))
+    # The model behind the planner's probability (artifacts from before model selection: the forest).
+    PLANNER = MODEL.get("planner") or model_mod.PlannerModel("random_forest", MODEL["rf"])
+    EMB = None
+    if PLANNER.uses_text:   # CySecBERT description vectors, memory-mapped; looked up by CVE id
+        ids = np.load(DS.proc / "desc_embedding_ids.npy")
+        EMB = (np.load(DS.proc / "desc_embeddings.npy", mmap_mode="r"), pd.Series(np.arange(len(ids)), index=ids))
+    train_ids = SCORED.loc[SCORED.split == "train", "cve_id"].sample(80, random_state=cfg["seed"])
+    XBG = planner_matrix(list(train_ids))
+    BASE_RAW = float(PLANNER.raw(XBG).mean())  # average model score of a typical CVE
+    cols = list(XBG.columns)
+    GROUPS = {
+        "CVSS vector (AV/AC/PR/UI/S)": [c for c in cols if c.split("_")[0] in ("av", "ac", "pr", "ui", "scope")],
+        "Impact (C/I/A)": [c for c in cols if c.split("_")[0] in ("c", "i", "a")],
+        "CVSS base score": ["cvss"],
+        "Weakness type (CWE)": [c for c in cols if c.startswith("cwe_")],
+        "Vendor / product popularity": ["vendor_freq", "product_freq"],
+        "Reference count": ["n_refs"],
+        "Description wording": [c for c in cols if c.startswith("tf_")],
+        "Description meaning (CySecBERT)": [c for c in cols if c.startswith("bert_")],
+        "EPSS inside the model": [c for c in cols if c in ("epss", "epss_known")],
+    }
+    GROUPS = {g: c for g, c in GROUPS.items() if c}
+    RANGES = RangeIndex(pd.read_parquet(DS.affected)) if DS.affected and DS.affected.exists() else None
+
+
+def planner_matrix(cve_ids):
+    """Feature rows for the planner's model: publication-time features, plus CySecBERT components if it uses text."""
+    x = MODEL["featurizer"].transform(RAWDF.loc[cve_ids].reset_index())
+    emb = None
+    if EMB is not None:
+        vectors, pos = EMB
+        emb = np.asarray(vectors[pos.loc[cve_ids].to_numpy()], np.float32)
+    return PLANNER.matrix(x, emb)
+
+
+def provenance():
+    return {"name": DS.name, "label": DS.label, "sources": MODEL_METRICS["_meta"].get("sources"),
+            "version_matching": RANGES is not None}
 
 
 class Inv:
-    """The current simulated inventory + derived arrays."""
+    """One inventory (simulated or uploaded) + derived arrays."""
 
     def __init__(self, hosts, patches, links, seed):
         self.hosts, self.patches, self.links, self.seed = hosts.reset_index(drop=True), patches, links, seed
         self.T, self.D = float(patches.cost.sum()), float(patches.downtime.sum())
         self.total_risk = float(patches.benefit.sum())
-        self.inventory_id = uuid4().hex
         self.total_exploited = int(links.label.sum())
+        self.exposed = links.loc[links.label == 1, "patch_id"].unique()   # patches holding a later-KEV CVE
         self.top = links.sort_values("risk", ascending=False).drop_duplicates("patch_id").set_index("patch_id")
         self.hosts["initial_risk"] = self.hosts["host"].map(patches.groupby("host").benefit.sum()).fillna(0.0)
         self.ext = build_ext(patches, self.hosts, cfg["optimize"]["attack_path_gamma"])
-        self.cache = {}
+        self.ext_total = float(ext_benefit(np.ones(len(patches), bool), self.ext)[0])
+        self.cache = OrderedDict()     # solver key -> Future, shared by concurrent identical requests
+        self.solver_lock = threading.Lock()
         self.source, self.name, self.report = "synthetic", None, None
         self.layout = self._layout()
+
+    def arrays(self, deps):
+        p = self.patches
+        return {"benefit": p.benefit.to_numpy(float), "cost": p.cost.to_numpy(float),
+                "downtime": p.downtime.to_numpy(float),
+                "requires": p.requires.to_numpy(int) if deps else np.full(len(p), -1),
+                "max_cvss": p.max_cvss.to_numpy(float), "sum_epss": p.sum_epss.to_numpy(float),
+                "benefit_epss": p.benefit_epss.to_numpy(float)}
 
     def _layout(self):
         h = self.hosts
@@ -66,185 +153,88 @@ class Inv:
 
 
 def make_inventory(seed, n_hosts=None):
-    cves = load_scored()
-    hosts, patches, links = build_inventory(cves, cfg, seed, n_hosts)
+    hosts, patches, links = build_inventory(OPEN_CVES, cfg, seed, n_hosts)
     return Inv(hosts, patches, links, seed)
 
 
-INV = make_inventory(cfg["seed"])
-
-# ---------------------------------------------------------------- upload: software-name matching
-KNOWN = {p[0] for p in PRODUCTS}
-ALIASES = {
-    "windows server": "windows_server", "win server": "windows_server", "windows 10": "windows_10", "windows 11": "windows_10",
-    "windows": "windows_10", "win10": "windows_10", "ubuntu": "ubuntu_linux", "debian": "ubuntu_linux", "red hat": "rhel",
-    "redhat": "rhel", "rhel": "rhel", "centos": "rhel", "macos": "macos", "mac os": "macos", "os x": "macos",
-    "apache http server": "apache_http", "apache httpd": "apache_http", "httpd": "apache_http", "apache": "apache_http",
-    "nginx": "nginx", "iis": "iis", "internet information services": "iis", "apache tomcat": "tomcat", "tomcat": "tomcat",
-    "exchange": "exchange_server", "exchange server": "exchange_server", "mysql": "mysql", "mariadb": "mysql",
-    "postgres": "postgresql", "postgresql": "postgresql", "sql server": "mssql", "mssql": "mssql",
-    "microsoft sql server": "mssql", "oracle database": "oracle_db", "oracle db": "oracle_db", "oracle": "oracle_db",
-    "mongodb": "mongodb", "mongo": "mongodb", "google chrome": "chrome", "chrome": "chrome", "firefox": "firefox",
-    "mozilla firefox": "firefox", "microsoft edge": "edge", "edge": "edge", "openssl": "openssl", "log4j": "log4j",
-    "log4shell": "log4j", "zlib": "zlib", "curl": "curl", "libcurl": "curl", "glibc": "glibc", "fortios": "fortios",
-    "fortigate": "fortios", "cisco ios": "cisco_ios", "ios xe": "cisco_ios", "cisco": "cisco_ios", "pan os": "pan_os",
-    "pan-os": "pan_os", "palo alto": "pan_os", "junos": "junos", "juniper": "junos", "esxi": "vmware_esxi",
-    "vmware esxi": "vmware_esxi", "vmware": "vmware_esxi", "wordpress": "wordpress", "jenkins": "jenkins",
-    "confluence": "confluence", "atlassian confluence": "confluence", "gitlab": "gitlab", "adobe reader": "adobe_reader",
-    "acrobat reader": "adobe_reader", "acrobat": "adobe_reader", "microsoft office": "office", "office": "office",
-    "sharepoint": "sharepoint", "citrix adc": "citrix_adc", "citrix": "citrix_adc", "netscaler": "citrix_adc",
-    "zimbra": "zimbra", "struts": "struts", "apache struts": "struts", "php": "php", "node.js": "nodejs",
-    "nodejs": "nodejs", "node": "nodejs",
-}
-HEADERS = {"host": ("host", "hostname", "asset", "server", "name", "machine", "node", "asset_name"),
-           "product": ("product", "software", "application", "app", "package", "service", "component"),
-           "exposure": ("exposure", "zone", "tier", "network", "segment", "network_zone"),
-           "criticality": ("criticality", "crit", "importance", "priority", "business_criticality", "asset_criticality")}
-
-
-def norm_product(raw):
-    s = re.sub(r"[^a-z0-9.\-]+", " ", str(raw).lower()).strip()
-    nov = re.sub(r"\s+", " ", re.sub(r"(?<![a-z0-9])v?\d+(\.\d+)*[a-z]?(?![a-z0-9])", " ", s)).strip()
-    for c in (s, nov):
-        if c.replace(" ", "_") in KNOWN:
-            return c.replace(" ", "_")
-        if c in ALIASES:
-            return ALIASES[c]
-    best = None
-    for k, v in ALIASES.items():
-        if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", nov) and (best is None or len(k) > len(best[0])):
-            best = (k, v)
-    return best[1] if best else None
-
-
-def norm_exposure(v):
-    s = str(v).strip().lower()
-    if s in ("internet", "public", "external", "internet-facing", "internet facing", "edge", "wan", "dmz-public"):
-        return "internet"
-    if s in ("dmz", "perimeter", "semi", "semi-trusted"):
-        return "dmz"
-    return "internal"
-
-
-def norm_crit(v):
-    s = str(v).strip().lower()
-    words = {"low": 1, "minor": 1, "medium": 3, "moderate": 3, "med": 3, "high": 4, "major": 4, "critical": 5, "crown": 5}
-    if s in words:
-        return words[s]
-    try:
-        return int(min(5, max(1, round(float(s)))))
-    except ValueError:
-        return 3
-
-
-def api_upload(body):
-    text = body.get("csv", "")
-    if not text.strip():
-        raise ValueError("The file is empty.")
-    df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False, sep=None, engine="python")
-    df.columns = [re.sub(r"[\s\-]+", "_", str(c).strip().lower()) for c in df.columns]
-    cols, notes = {}, []
-    for key, names in HEADERS.items():
-        hit = next((n for n in names if n in df.columns), None)
-        if hit:
-            cols[key] = hit
-    for need in ("host", "product"):
-        if need not in cols:
-            raise ValueError(f"Missing a '{need}' column. Found columns: {', '.join(df.columns)}. "
-                             f"Accepted names for {need}: {', '.join(HEADERS[need])}.")
-    if len(df) > 20000:
-        raise ValueError("Too many rows (limit 20,000).")
-    t = pd.DataFrame({"host": df[cols["host"]].str.strip(), "raw": df[cols["product"]].str.strip()})
-    t = t[(t.host != "") & (t.raw != "")]
-    t["exposure"] = df.loc[t.index, cols["exposure"]].map(norm_exposure) if "exposure" in cols else "internal"
-    t["criticality"] = df.loc[t.index, cols["criticality"]].map(norm_crit) if "criticality" in cols else 3
-    if "exposure" not in cols:
-        notes.append("No exposure column found - every host treated as internal.")
-    if "criticality" not in cols:
-        notes.append("No criticality column found - every host set to 3 (medium).")
-    t["product"] = t.raw.map(norm_product)
-    unmatched = t[t["product"].isna()].groupby("raw").size().sort_values(ascending=False)
-    mapping = t[t["product"].notna()].groupby(["raw", "product"]).size().reset_index(name="rows").sort_values("rows", ascending=False)
-    t = t[t["product"].notna()].drop_duplicates(["host", "product"])
-    if t.empty:
-        raise ValueError("None of the software names matched the supported products. "
-                         "Supported: " + ", ".join(sorted(KNOWN)))
-    if t.host.nunique() > 2000:
-        raise ValueError("Too many hosts (limit 2,000).")
-    hosts, patches, links = build_from_table(load_scored(), cfg, t[["host", "exposure", "criticality", "product"]], cfg["seed"])
-    global INV
+def build_upload(body):
+    text, name = body.get("csv", ""), body.get("name", "upload.csv")
+    if not isinstance(text, str) or not isinstance(name, str):
+        raise ValueError("csv and name must be strings.")
+    items, report, cols, df = parse_inventory(text, SCORED, OPEN_CVES, RANGES, KNOWN)
+    hosts, patches, links, dropped = build_from_items(SCORED, cfg, items, cfg["seed"])
     inv = Inv(hosts, patches, links, cfg["seed"])
-    inv.source, inv.name = "upload", body.get("name", "upload.csv")
-    inv.report = {"rows": int(len(df)), "hosts": int(len(hosts)), "matched_rows": int(len(t)),
-                  "unmatched": [{"raw": k, "rows": int(v)} for k, v in unmatched.head(25).items()],
-                  "unmatched_total": int(unmatched.sum()), "mapping": mapping.head(40).to_dict("records"),
-                  "products": int(t["product"].nunique()), "cves": int(links.cve_id.nunique()),
-                  "instances": int(len(links)), "patches": int(len(patches)), "total_cost": float(patches.cost.sum()),
-                  "exposure": t.drop_duplicates("host").exposure.value_counts().to_dict(),
-                  "columns": {k: v for k, v in cols.items()}, "notes": notes,
-                  "top_hosts": inv.hosts.sort_values("initial_risk", ascending=False).head(8)[
-                      ["host", "exposure", "criticality", "initial_risk"]].round(2).to_dict("records")}
-    INV = inv
-    return {"report": inv.report, "meta": api_meta({})}
-
-
-SCORED = pd.read_parquet(PROC / "scored_cves.parquet")
-RAWDF = pd.read_parquet(RAW / "cves_synthetic.parquet")
-MODEL = joblib.load(PROC / "model.joblib")
-XALL = MODEL["featurizer"].transform(RAWDF)
-XBG = XALL[(SCORED["split"] == "train").to_numpy()].sample(80, random_state=cfg["seed"]).reset_index(drop=True)
-BASE_RAW = float(MODEL["rf"].predict_proba(XBG)[:, 1].mean())  # average forest score of a typical CVE
-GROUPS = {
-    "CVSS vector (AV/AC/PR/UI/S)": [c for c in XALL.columns if c.split("_")[0] in ("av", "ac", "pr", "ui", "scope")],
-    "Impact (C/I/A)": [c for c in XALL.columns if c.split("_")[0] in ("c", "i", "a")],
-    "CVSS base score": ["cvss"],
-    "Weakness type (CWE)": [c for c in XALL.columns if c.startswith("cwe_")],
-    "Vendor / product popularity": ["vendor_freq", "product_freq"],
-    "Reference count": ["n_refs"],
-    "Description wording": [c for c in XALL.columns if c.startswith("tf_")],
-}
+    inv.source, inv.name, inv.report = "upload", name, report
+    report.update({"cves": int(links.cve_id.nunique()), "instances": int(len(links)), "patches": int(len(patches)),
+                   "total_cost": float(patches.cost.sum()), "dropped_requirements": dropped[:25],
+                   "dataset": DS.name,
+                   "top_hosts": inv.hosts.sort_values("initial_risk", ascending=False).head(8)[
+                       ["host", "exposure", "criticality", "initial_risk"]].round(2).to_dict("records")})
+    if dropped:
+        report["notes"].append(f"{len(dropped)} prerequisites named a product that is not a patch on the same host "
+                               "and were ignored.")
+    # Keep only the inventory columns used for matching and reporting.
+    return inv, {"csv": df[list(dict.fromkeys(cols.values()))].to_csv(index=False), "name": name}
 
 
 # ---------------------------------------------------------------- planning
-def prep(inv, deps):
-    p = inv.patches
-    return p if deps else p.assign(requires=-1)
-
-
 def solve(inv, strategy, pct, dt_frac, deps, ext):
     key = (strategy, pct, dt_frac, deps, ext)
-    if key in inv.cache:
-        return inv.cache[key]
-    P = prep(inv, deps)
-    pb = Problem(P, pct / 100 * inv.T, dt_frac * inv.D)
-    t = time.time()
-    if strategy == "random":
-        x = select_random(pb, cfg["seed"])
-    elif strategy == "cvss_sorted":
-        x = select_by_score(pb, P.max_cvss.to_numpy())
-    elif strategy == "epss_sorted":
-        x = select_by_score(pb, P.sum_epss.to_numpy())
-    elif strategy == "ml_greedy":
-        x = select_greedy(pb)
-    elif strategy == "ml_ilp":
-        x = select_ilp(pb, 20)
-    else:
-        if ext:
-            pb.set_ext(inv.ext)
-        oc = cfg["optimize"]
-        x = pick_from_front(select_nsga2(pb, oc["nsga_pop"], oc["nsga_gens"], seed=cfg["seed"]), pb.budget)
-    out = (x, time.time() - t)
-    inv.cache[key] = out
-    return out
+    with inv.solver_lock:
+        fut = inv.cache.get(key)
+        owner = fut is None
+        if owner:
+            fut = inv.cache[key] = Future()
+            if len(inv.cache) > 96:
+                inv.cache.popitem(last=False)
+        inv.cache.move_to_end(key)
+    if owner:
+        try:
+            fut.set_result(solve_uncached(inv, *key))
+        except BaseException as exc:
+            with inv.solver_lock:
+                if inv.cache.get(key) is fut:
+                    del inv.cache[key]
+            fut.set_exception(exc)
+    return fut.result()
+
+
+def solve_uncached(inv, strategy, pct, dt_frac, deps, ext):
+    oc = cfg["optimize"]
+    args = (inv.arrays(deps), pct / 100 * inv.T, dt_frac * inv.D, strategy,
+            inv.ext if (ext and strategy == "ml_nsga2") else None, cfg["seed"], oc["nsga_pop"], oc["nsga_gens"], 20)
+    if strategy in POOLED:
+        return POOL.run(planner_worker.solve, *args)
+    return planner_worker.solve(*args)
 
 
 def q1(q, k, d):
     return q.get(k, [d])[0]
 
 
+def number(value, name, minimum, maximum, cast=float):
+    try:
+        if isinstance(value, bool) or (cast is int and isinstance(value, float) and not value.is_integer()):
+            raise ValueError
+        n = cast(value)
+        if minimum <= n <= maximum:
+            return n
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"{name} must be {'an integer' if cast is int else 'a number'} between {minimum} and {maximum}.")
+
+
+def choice(q, name, default, allowed):
+    value = q1(q, name, default)
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}.")
+    return value
+
+
 def params(q):
-    return (q1(q, "strategy", "ml_ilp"), float(q1(q, "pct", "20")), float(q1(q, "dt", "25")) / 100,
-            q1(q, "deps", "1") == "1", q1(q, "ext", "0") == "1")
+    return (choice(q, "strategy", "ml_ilp", STRATS), number(q1(q, "pct", "20"), "pct", 0, 100),
+            number(q1(q, "dt", "25"), "dt", 0, 100) / 100,
+            choice(q, "deps", "1", ("0", "1")) == "1", choice(q, "ext", "0", ("0", "1")) == "1")
 
 
 def summarize(inv, x, strategy, rt):
@@ -252,14 +242,15 @@ def summarize(inv, x, strategy, rt):
     lk = inv.links[inv.links.patch_id.isin(sel.patch_id)]
     return {"strategy": strategy, "runtime_s": rt, "n_selected": int(x.sum()), "cost_used": float(sel.cost.sum()),
             "downtime_used": float(sel.downtime.sum()),
-            "risk_removed_pct": 100 * float(sel.benefit.sum()) / inv.total_risk,
-            "ext_removed_pct": 100 * float(ext_benefit(x, inv.ext)[0] / ext_benefit(np.ones(len(x), bool), inv.ext)[0]),
+            "risk_removed_pct": 100 * float(sel.benefit.sum()) / inv.total_risk if inv.total_risk else 0.0,
+            "ext_removed_pct": 100 * float(ext_benefit(x, inv.ext)[0]) / inv.ext_total if inv.ext_total else 0.0,
             "hosts_touched": int(sel.host.nunique()), "exploited_covered": int(lk.label.sum()),
-            "coverage_pct": 100 * float(lk.label.sum()) / max(inv.total_exploited, 1)}
+            "coverage_pct": 100 * float(lk.label.sum()) / max(inv.total_exploited, 1),
+            "exposure_coverage_pct": 100 * float(np.isin(inv.exposed, sel.patch_id).sum()) / max(len(inv.exposed), 1),
+            "exposures_total": int(len(inv.exposed))}
 
 
-def api_plan(q):
-    inv = INV
+def api_plan(q, inv):
     strategy, pct, dt, deps, ext = params(q)
     x, rt = solve(inv, strategy, pct, dt, deps, ext)
     sel = inv.patches[x]
@@ -271,27 +262,41 @@ def api_plan(q):
                      "exposure": r.exposure, "criticality": int(r.criticality), "n_cves": int(r.n_cves),
                      "benefit": round(r.benefit, 3), "cost": round(r.cost, 2), "downtime": r.downtime,
                      "requires": int(r.requires), "top_cve": top.cve_id, "top_p": round(float(top.p_exploit), 3),
-                     "ratio": round(r.benefit / r.cost, 3), "exploited": int(exp_per.get(r.patch_id, 0))})
+                     "ratio": round(r.benefit / r.cost, 3), "exploited": int(exp_per.get(r.patch_id, 0)),
+                     "effort_source": getattr(r, "effort_source", "estimate")})
     patched = set(sel.host)
     resid = inv.patches.assign(sel=x).loc[lambda d: ~d.sel].groupby("host").benefit.sum()
     hosts = [{"i": i, "host": h.host, "exposure": h.exposure, "crit": int(h.criticality), "parent": int(h.parent),
               "x": float(inv.layout[i][0]), "y": float(inv.layout[i][1]), "initial": float(h.initial_risk),
               "residual": float(resid.get(h.host, 0.0)), "patched": h.host in patched}
              for i, h in enumerate(inv.hosts.itertuples())]
-    return {**summarize(inv, x, strategy, rt), "inventory_id": inv.inventory_id, "pct": pct, "budget": pct / 100 * inv.T, "total_cost": inv.T,
-            "total_exploited": inv.total_exploited, "plan": rows, "hosts": hosts}
+    return {**summarize(inv, x, strategy, rt), "inventory_id": inv.inventory_id, "pct": pct,
+            "budget": pct / 100 * inv.T, "total_cost": inv.T, "total_exploited": inv.total_exploited,
+            "plan": rows, "hosts": hosts}
 
 
-def api_strategies(q):
+def api_strategies(q, inv):
     _, pct, dt, deps, ext = params(q)
-    return [summarize(INV, *solve(INV, s, pct, dt, deps, ext)[:1], s, solve(INV, s, pct, dt, deps, ext)[1])
-            for s in STRATS]
+    summaries = []
+    for strategy in STRATS:
+        selected, runtime = solve(inv, strategy, pct, dt, deps, ext)
+        summaries.append(summarize(inv, selected, strategy, runtime))
+    return summaries
 
 
-def api_patch(q):
-    pid = int(q1(q, "id", "0"))
-    inv = INV
-    r = inv.patches[inv.patches.patch_id == pid].iloc[0]
+class RecordMissing(Exception):
+    pass
+
+
+def api_patch(q, inv):
+    try:
+        pid = int(q1(q, "id", "0"))
+    except ValueError:
+        raise ValueError("id must be an integer.") from None
+    rows = inv.patches[inv.patches.patch_id == pid]
+    if rows.empty:
+        raise RecordMissing("Patch not found in this inventory.")
+    r = rows.iloc[0]
     lk = inv.links[inv.links.patch_id == pid].sort_values("risk", ascending=False)
     meta = SCORED.set_index("cve_id")
     cves = [{"cve_id": c.cve_id, "p_exploit": round(float(c.p_exploit), 3), "cvss": float(c.cvss),
@@ -307,14 +312,15 @@ def api_patch(q):
     return {"patch": {k: (v.item() if hasattr(v, "item") else v) for k, v in r.to_dict().items()},
             "n_total_cves": int(len(lk)), "cves": cves, "requires": req,
             "formula": {"p_mean": float(lk.p_exploit.mean()), "sum_risk": float(lk.risk.sum()),
+                        "benefit": float(r.benefit), "aggregation": "criticality x exposure x (1 - prod(1 - p x impact))",
                         "top_impact": sum(IMPACT[top[k]] for k in ("c", "i", "a")) / 1.68,
                         "exposure_weight": nc["exposure_weight"][r.exposure],
-                        "base_hours": nc["base_effort_hours"][r.ptype], "downtime_penalty": nc["downtime_penalty"]}}
+                        "base_hours": nc["base_effort_hours"].get(r.ptype, nc["base_effort_hours"]["app"]),
+                        "downtime_penalty": nc["downtime_penalty"]}}
 
 
-def api_replay(q):
+def api_replay(q, inv):
     """Both selections come from one inventory snapshot under the same constraints."""
-    inv = INV
     _, pct, dt, deps, _ = params(q)
     plans = []
     for strategy, rank in (("cvss_sorted", "max_cvss"), ("ml_ilp", "benefit")):
@@ -326,10 +332,12 @@ def api_replay(q):
             "total_exploited": inv.total_exploited, "deps": deps, "plans": plans}
 
 
-def api_host(q):
-    inv = INV
+def api_host(q, inv):
     hid = q1(q, "host", "H000")
-    h = inv.hosts[inv.hosts.host == hid].iloc[0]
+    rows = inv.hosts[inv.hosts.host == hid]
+    if rows.empty:
+        raise RecordMissing("Host not found in this inventory.")
+    h = rows.iloc[0]
     ps = inv.patches[inv.patches.host == hid]
     return {"host": hid, "exposure": h.exposure, "criticality": int(h.criticality),
             "parent": (inv.hosts.host[h.parent] if h.parent >= 0 else None),
@@ -342,15 +350,15 @@ def api_host(q):
 # ---------------------------------------------------------------- CVEs / model
 def api_cves(q):
     df = SCORED
-    s = q1(q, "split", "test")
+    s = choice(q, "split", "test", ("all", "train", "val", "test"))
     if s != "all":
         df = df[df.split == s]
     qq = q1(q, "q", "").strip().lower()
     if qq:
-        df = df[df.cve_id.str.lower().str.contains(qq) | df["product"].str.contains(qq)]
-    sort = q1(q, "sort", "p_exploit")
+        df = df[df.cve_id.str.contains(qq, case=False, regex=False) | df["product"].str.contains(qq, case=False, regex=False)]
+    sort = choice(q, "sort", "p_exploit", ("p_exploit", "cvss", "epss", "published"))
     df = df.sort_values(sort, ascending=False)
-    page, size = int(q1(q, "page", "0")), 20
+    page, size = number(q1(q, "page", "0"), "page", 0, 2**31 - 1, int), 20
     sub = df.iloc[page * size:(page + 1) * size]
     return {"total": int(len(df)), "page": page, "rows": [
         {"cve_id": r.cve_id, "product": r.product, "published": str(r.published.date()), "cvss": float(r.cvss),
@@ -358,30 +366,39 @@ def api_cves(q):
          "split": r.split} for r in sub.itertuples()]}
 
 
-def api_cve(q):
+def api_cve(q, inv):
     cid = q1(q, "id", "")
-    i = int(np.flatnonzero(SCORED.cve_id.to_numpy() == cid)[0])
-    r, rf, iso = SCORED.iloc[i], MODEL["rf"], MODEL["iso"]
-    x = XALL.iloc[[i]]
-    raw_full = float(rf.predict_proba(x)[:, 1][0])
+    matches = np.flatnonzero(SCORED.cve_id.to_numpy() == cid)
+    if not len(matches):
+        raise RecordMissing("CVE not found in the study dataset.")
+    r, iso = SCORED.iloc[int(matches[0])], MODEL["iso"]
+    x = planner_matrix([cid])
+    raw_full = float(PLANNER.raw(x)[0])
     full = float(iso.predict([raw_full])[0])
+    stacked = None
+    if MODEL.get("stack") is not None:   # real data: the planner's probability combines the model with EPSS
+        row = RAWDF.loc[[cid]]
+        full = float(MODEL["stack"].predict_proba(model_mod.stack_features([raw_full], row))[0, 1])
+        stacked = {"epss_percentile": float(row.epss_pct.iloc[0]), "epss_known": bool(row.epss_known.iloc[0])}
     contrib = []
     for g, cols in GROUPS.items():  # marginalise one feature group over 80 real CVEs (isotonic is a step function)
         xo = pd.concat([x] * len(XBG), ignore_index=True)
         xo[cols] = XBG[cols].to_numpy()
-        contrib.append({"group": g, "delta": raw_full - float(rf.predict_proba(xo)[:, 1].mean())})
+        contrib.append({"group": g, "delta": raw_full - float(PLANNER.raw(xo).mean())})
     contrib.sort(key=lambda c: -abs(c["delta"]))
-    inv_rows = INV.links[INV.links.cve_id == cid]
+    inv_rows = inv.links[inv.links.cve_id == cid]
     return {"cve_id": cid, "product": r["product"], "vendor": r.vendor, "type": r.ptype,
             "published": str(r.published.date()), "cvss": float(r.cvss), "epss": round(float(r.epss), 3),
             "p_exploit": full, "description": r.description, "cwe": int(r.cwe), "split": r.split,
             "label": int(r.label), "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
-            "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW, "contrib": contrib,
-            "instances": int(len(inv_rows)), "rank_pct": float((SCORED.p_exploit >= full).mean() * 100)}
+            "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW,
+            "contrib": contrib, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
+            "model_name": PLANNER.name,
+            "rank_pct": float((SCORED.p_exploit >= full).mean() * 100), "dataset": DS.name}
 
 
 def api_threshold(q):
-    ratio = float(q1(q, "ratio", "50"))
+    ratio = number(q1(q, "ratio", "50"), "ratio", 0, 1000000)
     va, te = SCORED[SCORED.split == "val"], SCORED[SCORED.split == "test"]
     ts = np.unique(np.quantile(va.p_exploit, np.linspace(0, 1, 400)))
     cost = [ratio * ((va.p_exploit < t) & (va.label == 1)).sum() + ((va.p_exploit >= t) & (va.label == 0)).sum()
@@ -395,12 +412,32 @@ def api_threshold(q):
             "naive_cost": ratio * (tp + fn)}
 
 
+def model_artifacts():
+    """The files that make up the trained pipeline, with their real size on disk."""
+    items = [(DS.proc / "model.joblib", "classifiers (forest, XGBoost, ...), calibrator, EPSS stacker, PCA"),
+             (DS.proc / "text_encoder", "CySecBERT encoder weights + tokenizer"),
+             (DS.proc / "desc_embeddings.npy", "CySecBERT vector for every CVE description"),
+             (DS.proc / "scored_cves.parquet", "every CVE with its planner probability")]
+    out = []
+    for path, what in items:
+        if path.is_dir():
+            size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+        elif path.exists():
+            size = path.stat().st_size
+        else:
+            continue
+        out.append({"path": path.relative_to(ROOT).as_posix() + ("/" if path.is_dir() else ""), "what": what,
+                    "mb": round(size / 1e6, 1)})
+    return out
+
+
 def api_model(_):
-    return {"metrics": json.load(open(RES / "model_metrics.json")),
-            "importance": pd.read_csv(RES / "feature_importance.csv").head(15).to_dict("records"),
-            "calibration": pd.read_csv(RES / "calibration_curve.csv").to_dict("records"),
-            "sensitivity": pd.read_csv(RES / "cost_sensitivity.csv").to_dict("records"),
-            "tree": (RES / "decision_tree.txt").read_text(encoding="utf-8")}
+    res = DS.res
+    return {"metrics": MODEL_METRICS, "dataset": provenance(), "artifacts": model_artifacts(),
+            "importance": pd.read_csv(res / "feature_importance.csv").head(15).to_dict("records"),
+            "calibration": pd.read_csv(res / "calibration_curve.csv").to_dict("records"),
+            "sensitivity": pd.read_csv(res / "cost_sensitivity.csv").to_dict("records"),
+            "tree": (res / "decision_tree.txt").read_text(encoding="utf-8")}
 
 
 def api_data(_):
@@ -414,13 +451,16 @@ def api_data(_):
     cv["share"] = 100 * cv.n / len(df)
     sp = df.groupby("split").agg(n=("label", "size"), pos=("label", "sum")).reindex(["train", "val", "test"])
     d = cfg["data"]
+    sources = MODEL_METRICS["_meta"].get("sources") or {}
     sample = df[df.split == "test"].sort_values("p_exploit", ascending=False).head(8)
     return {"total": int(len(df)), "positives": int(df.label.sum()), "rate": float(100 * df.label.mean()),
+            "dataset": provenance(),
             "splits": [{"split": k, "n": int(v.n), "pos": int(v.pos),
                         "range": {"train": f"≤ {d['train_end']}", "val": f"{d['train_end']} → {d['val_end']}",
                                   "test": f"> {d['val_end']}"}[k]} for k, v in sp.iterrows()],
             "by_year": by_year.round(2).to_dict("records"), "by_cvss": cv.round(2).to_dict("records"),
-            "download_date": d["download_date"], "label_window": d["label_window_days"],
+            "download_date": (sources.get("kev") or {}).get("released", d["download_date"]),
+            "label_window": d["label_window_days"],
             "sample": [{"cve_id": r.cve_id, "product": r.product, "cvss": float(r.cvss), "epss": round(float(r.epss), 3),
                         "p_exploit": round(float(r.p_exploit), 3), "label": int(r.label)} for r in sample.itertuples()],
             "features": ["CVSS vector (one-hot)", f"Top-{cfg['model']['top_cwe']} CWE categories",
@@ -429,32 +469,26 @@ def api_data(_):
 
 
 def api_compare(_):
-    return {"curves": pd.read_csv(RES / "budget_curves.csv").to_dict("records"),
-            "summary": pd.read_csv(RES / "backtest_summary.csv").to_dict("records"),
-            "n_inventories": int(pd.read_csv(RES / "backtest_runs.csv").inventory.nunique())}
+    res = DS.res
+    return {"curves": pd.read_csv(res / "budget_curves.csv").to_dict("records"),
+            "summary": pd.read_csv(res / "backtest_summary.csv").to_dict("records"),
+            "n_inventories": int(pd.read_csv(res / "backtest_runs.csv").inventory.nunique()), "dataset": DS.name}
 
 
 def api_whatif(_):
-    return {"extended": pd.read_csv(RES / "extended_summary.csv").to_dict("records"),
-            "robust": pd.read_csv(RES / "robust_summary.csv").to_dict("records"),
-            "gamma": cfg["optimize"]["attack_path_gamma"]}
+    return {"extended": pd.read_csv(DS.res / "extended_summary.csv").to_dict("records"),
+            "robust": pd.read_csv(DS.res / "robust_summary.csv").to_dict("records"),
+            "gamma": cfg["optimize"]["attack_path_gamma"], "dataset": DS.name}
 
 
-def api_pareto(q):
-    pop, gens, pct = int(q1(q, "pop", "60")), int(q1(q, "gens", "60")), float(q1(q, "pct", "20"))
-    snaps, inv = [], INV
-    t0 = time.time()
-    ext = q1(q, "ext", "0") == "1"
-
-    def cb(g, fr):
-        if g % 4 == 0 or g == gens - 1:
-            snaps.append({"gen": g + 1, "cost_pct": (100 * fr[2] / inv.T).round(2).tolist(), "risk": fr[1].round(2).tolist()})
-
-    pb = Problem(inv.patches, 0.4 * inv.T, cfg["optimize"]["downtime_fraction"] * inv.D)
-    if ext:
-        pb.set_ext(inv.ext)
-    fr = select_nsga2(pb, pop, gens, seed=cfg["seed"], callback=cb)
-    rt = time.time() - t0
+def api_pareto(q, inv):
+    pop = number(q1(q, "pop", "60"), "pop", 2, 120, int)
+    gens = number(q1(q, "gens", "60"), "gens", 1, 150, int)
+    pct = number(q1(q, "pct", "20"), "pct", 0, 40)
+    ext = choice(q, "ext", "0", ("0", "1")) == "1"
+    snaps, fr, rt = POOL.run(planner_worker.pareto, inv.arrays(True), 0.4 * inv.T,
+                             cfg["optimize"]["downtime_fraction"] * inv.D, pop, gens, inv.ext if ext else None,
+                             cfg["seed"], inv.T)
     xb = pick_from_front(fr, pct / 100 * inv.T)
     P = inv.patches
     ilp_x = solve(inv, "ml_ilp", pct, cfg["optimize"]["downtime_fraction"], True, False)[0]
@@ -463,107 +497,513 @@ def api_pareto(q):
         total = float(ext_benefit(np.ones(len(xb), bool), inv.ext)[0])
     else:
         got, ilp, total = float(P.benefit.to_numpy()[xb].sum()), float(P.benefit.to_numpy()[ilp_x].sum()), inv.total_risk
-    return {"snapshots": snaps, "runtime_s": rt, "selected": got, "ilp": ilp, "gap_pct": 100 * (ilp - got) / ilp,
+    return {"snapshots": snaps, "runtime_s": rt, "selected": got, "ilp": ilp, "gap_pct": 100 * (ilp - got) / ilp if ilp else None,
             "selected_cost_pct": float(100 * P.cost.to_numpy()[xb].sum() / inv.T),
             "total": total, "pct": pct, "ext": ext, "pop": pop, "gens": gens}
 
 
-def api_inventory(q):
-    global INV
-    seed, n = int(q1(q, "seed", str(cfg["seed"]))), q1(q, "hosts", "")
-    with LOCK:
-        INV = make_inventory(seed, int(n) if n else None)
-    return api_meta({})
-
-
-def api_meta(_):
-    inv = INV
-    mm = json.load(open(RES / "model_metrics.json"))["_meta"]
-    return {"inventory_id": inv.inventory_id, "source": inv.source, "name": inv.name, "report": inv.report, "seed": inv.seed, "hosts": len(inv.hosts), "patches": len(inv.patches), "total_cost": inv.T,
+def api_meta(_, inv):
+    mm = MODEL_METRICS["_meta"]
+    return {"inventory_id": inv.inventory_id, "source": inv.source, "name": inv.name, "report": inv.report,
+            "seed": inv.seed, "hosts": len(inv.hosts), "patches": len(inv.patches), "total_cost": inv.T,
             "total_risk": inv.total_risk, "total_exploited": inv.total_exploited,
-            "dependencies": int((inv.patches.requires >= 0).sum()), "model": mm,
+            "dependencies": int((inv.patches.requires >= 0).sum()), "model": mm, "dataset": DS.name,
             "downtime_default": cfg["optimize"]["downtime_fraction"] * 100,
             "weights": cfg["network"]["exposure_weight"], "cost_ratio": cfg["model"]["cost_fn"],
             "gamma": cfg["optimize"]["attack_path_gamma"]}
 
 
-ROUTES = {"/api/meta": api_meta, "/api/plan": api_plan, "/api/strategies": api_strategies, "/api/patch": api_patch,
-          "/api/host": api_host, "/api/cves": api_cves, "/api/cve": api_cve, "/api/threshold": api_threshold,
-          "/api/model": api_model, "/api/data": api_data, "/api/compare": api_compare, "/api/whatif": api_whatif,
-          "/api/pareto": api_pareto, "/api/inventory": api_inventory, "/api/replay": api_replay}
+def api_sample_findings(_):
+    """A small scanner-style export (host, cve, exposure, criticality, effort_hours) built from the served dataset,
+    so the findings import can be tried on either study. Deterministic. Ends with one id the dataset does not know."""
+    rng = np.random.default_rng(cfg["seed"])
+    pool = OPEN_CVES.sort_values("cve_id")
+    hosts = [("web-01", "internet", 4), ("web-02", "internet", 3), ("vpn-01", "internet", 5), ("app-01", "dmz", 5),
+             ("app-02", "dmz", 4), ("db-01", "internal", 5), ("ws-01", "internal", 2), ("ws-02", "internal", 2)]
+    products = sorted(pool["product"].unique())
+    rows = []
+    for host, exposure, crit in hosts:
+        for prod in rng.choice(products, 3, replace=False):
+            cands = pool[pool["product"] == prod]
+            for cid in rng.choice(cands.cve_id.to_numpy(), min(len(cands), int(rng.integers(1, 4))), replace=False):
+                rows.append((host, cid, exposure, crit, "" if rng.random() < 0.5 else f"{rng.integers(1, 9)}"))
+    rows.append(("ws-02", "CVE-2099-0001", "internal", 2, ""))
+    lines = ["host,cve,exposure,criticality,effort_hours"] + [",".join(map(str, r)) for r in rows]
+    return {"name": "sample_findings.csv", "csv": "\n".join(lines) + "\n", "dataset": DS.name}
+
+
+STUDY_ROUTES = {"/api/cves": api_cves, "/api/threshold": api_threshold, "/api/model": api_model,
+                "/api/data": api_data, "/api/compare": api_compare, "/api/whatif": api_whatif,
+                "/api/sample_findings": api_sample_findings}
+INVENTORY_ROUTES = {"/api/meta": api_meta, "/api/plan": api_plan, "/api/strategies": api_strategies,
+                    "/api/patch": api_patch, "/api/host": api_host, "/api/cve": api_cve,
+                    "/api/pareto": api_pareto, "/api/replay": api_replay}
+JOB_KINDS = {"plan": api_plan, "strategies": api_strategies, "pareto": api_pareto, "replay": api_replay}
+
+
+class Inventories:
+    def __init__(self, database):
+        self.store = InventoryStore(database)
+        self.cache = OrderedDict()
+        self.lock = threading.Lock()
+        # A saved recipe is evaluated against the loaded scores and simulation/matching rules.
+        digest = hashlib.sha256(DS.name.encode())
+        for path in (DS.proc / "scored_cves.parquet", ROOT / "config.yaml", ROOT / "src/simulate.py",
+                     ROOT / "src/inventory_import.py", ROOT / "src/versions.py", Path(__file__)):
+            digest.update(path.read_bytes())
+        if DS.affected and DS.affected.exists():
+            digest.update(DS.affected.read_bytes())
+        self.generation = digest.hexdigest()
+        self.default = make_inventory(cfg["seed"])
+        self.default.inventory_id = self.public_id("default")
+
+    def public_id(self, revision):
+        return hashlib.sha256((self.generation + revision).encode()).hexdigest()[:32]
+
+    def remember(self, revision, inv):
+        inv.inventory_id = self.public_id(revision)
+        with self.lock:
+            self.cache[revision] = inv
+            self.cache.move_to_end(revision)
+            if len(self.cache) > 8:
+                self.cache.popitem(last=False)
+        return inv
+
+    def get(self, workspace, revision):
+        if revision == "default":
+            return self.default
+        with self.lock:
+            if revision in self.cache:
+                self.cache.move_to_end(revision)
+                return self.cache[revision]
+        recipe = self.store.recipe(workspace, revision)
+        inv = build_upload(recipe)[0] if "csv" in recipe else make_inventory(**recipe)
+        return self.remember(revision, inv)
+
+    def replace(self, workspace, previous, path, body):
+        if path == "/api/upload":
+            inv, recipe = build_upload(body)
+        else:
+            seed = number(body.get("seed", cfg["seed"]), "seed", 0, 2**32 - 1, int)
+            hosts = body.get("hosts")
+            if hosts not in (None, ""):
+                hosts = number(hosts, "hosts", 1, cfg["network"]["n_hosts_max"], int)
+            recipe = {"seed": seed, "n_hosts": hosts or None}
+            inv = make_inventory(**recipe)
+        revision = uuid4().hex
+        self.store.replace(workspace, previous, revision, recipe)
+        self.remember(revision, inv)
+        meta = api_meta({}, inv)
+        return {"report": inv.report, "meta": meta} if path == "/api/upload" else meta
+
+
+class Throttle:
+    """At most `limit` failed sign-ins per (client, username) in `window` seconds."""
+
+    def __init__(self, limit=5, window=300):
+        self.limit, self.window = limit, window
+        self.failures = defaultdict(list)
+        self.lock = threading.Lock()
+
+    def check(self, key):
+        with self.lock:
+            now = time.time()
+            self.failures[key] = [t for t in self.failures[key] if now - t < self.window]
+            if len(self.failures[key]) >= self.limit:
+                raise RequestError(429, "Too many failed sign-in attempts. Wait a few minutes.", {"Retry-After": "300"})
+
+    def fail(self, key):
+        with self.lock:
+            self.failures[key].append(time.time())
+
+    def clear(self, key):
+        with self.lock:
+            self.failures.pop(key, None)
+
+
+class Ctx:
+    """Who is asking and which workspace they act on."""
+
+    def __init__(self, workspace, role, user=None, session=None):
+        self.workspace, self.role, self.user, self.session = workspace, role, user, session
+
+    def need(self, role):
+        if self.workspace is None:
+            raise Forbidden("You are not a member of any workspace. Create one or ask an owner to add you.")
+        if ROLE_RANK[self.role] < ROLE_RANK[role]:
+            raise Forbidden(f"This action needs the {role} role in this workspace (you are a {self.role}).")
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code, body, ctype):
+    timeout = 60            # idle connections are closed instead of holding a thread forever
+    protocol_version = "HTTP/1.0"
+
+    def setup(self):
+        if isinstance(self.request, ssl.SSLSocket):   # TLS handshake in the worker thread, not the accept loop
+            self.request.settimeout(self.timeout)
+            self.request.do_handshake()
+        super().setup()
+
+    def _send(self, code, body, ctype, headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        if self.server.tls:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        for cookie in getattr(self, "cookies", []):
+            self.send_header("Set-Cookie", cookie)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
+    def json(self, status, data, headers=None):
+        self._send(status, json.dumps(data, allow_nan=False).encode(), "application/json", headers)
+
+    def set_cookie(self, name, value, max_age=None):
+        parts = [f"{name}={value}", "Path=/api", "HttpOnly", "SameSite=Strict"]
+        if max_age is not None:
+            parts.append(f"Max-Age={max_age}")
+        if self.server.tls:
+            parts.append("Secure")
+        self.cookies = getattr(self, "cookies", []) + ["; ".join(parts)]
+
+    def cookie(self, name):
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        return jar[name].value if name in jar else None
+
+    def context(self):
+        store = self.server.inventories.store
+        if not self.server.team:
+            old = self.cookie("triage_workspace")
+            token, _ = store.current(old)
+            if token != old:
+                self.set_cookie("triage_workspace", token, 31536000)
+            return Ctx(token, "owner")
+        token = self.cookie("triage_session")
+        s = store.session(token)
+        return Ctx(s["workspace"], s["role"], s, token)
+
+    def read_body(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        if n < 0:
+            raise ValueError("Content-Length must be positive.")
+        if n > 8_000_000:
+            raise RequestError(413, "Request exceeds the 8 MB limit.")
+        # Requiring JSON also blocks cross-site form posts (a browser cannot send it without a CORS preflight).
+        if self.headers.get_content_type() != "application/json":
+            raise RequestError(415, "Send the request body as application/json.")
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("Send a JSON object.")
+        return body
+
+    # ------------------------------------------------------------ routing
+    def serve_api(self, path, query):
+        inventories = self.server.inventories
+        store = inventories.store
+        get, post = self.command == "GET", self.command == "POST"
+        if path == "/api/health" and get:
+            store.check()
+            return {"status": "ok", "storage": "sqlite", "dataset": DS.name, "dataset_label": DS.label,
+                    "scored_cves": len(SCORED), "version_matching": RANGES is not None,
+                    "mode": "team" if self.server.team else "local", "tls": self.server.tls,
+                    "solver_workers": POOL.workers}
+        if path in ("/api/session", "/api/login", "/api/logout") or path.startswith("/api/workspaces"):
+            return self.serve_account(path, query, get, post)
+        if get and path in STUDY_ROUTES:
+            if self.server.team:
+                self.context()          # study pages are private in team mode too
+            return STUDY_ROUTES[path](query)
+        if path in ("/api/upload", "/api/inventory"):
+            if post:
+                body = self.read_body()
+            elif path == "/api/inventory":
+                # Compatibility with the original demo's GET /api/inventory clients (local mode only).
+                if self.server.team:
+                    raise RequestError(405, "Use POST to replace the inventory.", {"Allow": "POST"})
+                body = {key: values[0] for key, values in query.items()}
+            else:
+                raise RequestError(405, "Use POST to upload an inventory.", {"Allow": "POST"})
+            ctx = self.context()
+            ctx.need("editor")
+            revision = store.revision(ctx.workspace)
+            expected = body.get("inventory_id")
+            if expected is not None and expected != inventories.public_id(revision):
+                raise InventoryChanged
+            return inventories.replace(ctx.workspace, revision, path, body)
+        if path == "/api/jobs":
+            return self.serve_jobs(query, get, post)
+        if path in INVENTORY_ROUTES and get:
+            ctx = self.context()
+            ctx.need("viewer")
+            return INVENTORY_ROUTES[path](query, self.inventory(ctx, q1(query, "inventory_id", None)))
+        if path in STUDY_ROUTES or path in INVENTORY_ROUTES or path == "/api/health":
+            raise RequestError(405, "Use GET to read this resource.", {"Allow": "GET"})
+        raise RecordMissing("API endpoint not found.")
+
+    def inventory(self, ctx, expected):
+        inventories = self.server.inventories
+        revision = inventories.store.revision(ctx.workspace)
+        if expected is not None and expected != inventories.public_id(revision):
+            raise InventoryChanged
+        return inventories.get(ctx.workspace, revision)
+
+    def serve_jobs(self, query, get, post):
+        """POST {kind, inventory_id?, ...plan params} -> 202 job; GET ?id= -> status and, when done, result."""
+        ctx = self.context()
+        ctx.need("viewer")
+        jobs = self.server.jobs
+        if get:
+            try:
+                return jobs.get(ctx.workspace, q1(query, "id", ""))
+            except KeyError:
+                raise RecordMissing("Job not found (finished jobs are kept for 15 minutes).") from None
+        if not post:
+            raise RequestError(405, "Use POST to start a job or GET to read one.", {"Allow": "GET, POST"})
+        body = self.read_body()
+        kind = body.get("kind")
+        if kind not in JOB_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(JOB_KINDS)}.")
+        q = {k: [str(v)] for k, v in body.items() if k not in ("kind", "inventory_id")}
+        if kind in ("plan", "strategies", "replay"):
+            params(q)                         # validate now so bad input fails with 400, not a failed job
+        inv = self.inventory(ctx, body.get("inventory_id"))
+        job = jobs.submit(ctx.workspace, kind, lambda: JOB_KINDS[kind](q, inv), describe_error)
+        self.status = 202
+        return job
+
+    def serve_account(self, path, query, get, post):
+        store = self.server.inventories.store
+        if path == "/api/session" and get:
+            if not self.server.team:
+                return {"team": False}
+            try:
+                s = store.session(self.cookie("triage_session"))
+            except AuthError:
+                return {"team": True, "user": None}
+            return {"team": True, "user": s["username"], "role": s["role"],
+                    "workspace": {"id": s["workspace"], "name": s["workspace_name"]} if s["workspace"] else None,
+                    "workspaces": store.workspaces(s["user_id"])}
+        if not self.server.team:
+            raise RecordMissing("Accounts are only used in team mode (start the server with --team).")
+        if path == "/api/login" and post:
+            body = self.read_body()
+            username, password = body.get("username"), body.get("password")
+            if not isinstance(username, str) or not isinstance(password, str):
+                raise ValueError("Send a username and password.")
+            key = (self.client_address[0], username.lower())
+            self.server.throttle.check(key)
+            try:
+                token = store.login(username, password)
+            except AuthError:
+                self.server.throttle.fail(key)
+                raise
+            self.server.throttle.clear(key)
+            self.set_cookie("triage_session", token)
+            s = store.session(token)
+            return {"user": s["username"], "role": s["role"], "workspaces": store.workspaces(s["user_id"])}
+        if path == "/api/logout" and post:
+            store.logout(self.cookie("triage_session"))
+            self.set_cookie("triage_session", "", 0)
+            return {"ok": True}
+        ctx = self.context()          # everything below needs a session
+        uid = ctx.user["user_id"]
+        if path == "/api/workspaces":
+            if get:
+                return store.workspaces(uid)
+            if post:
+                ws = store.create_workspace(self.read_body().get("name"), uid)
+                store.select_workspace(ctx.session, uid, ws)
+                return {"id": ws, "workspaces": store.workspaces(uid)}
+        if path == "/api/workspaces/select" and post:
+            store.select_workspace(ctx.session, uid, self.read_body().get("workspace"))
+            return {"ok": True}
+        if path == "/api/workspaces/members":
+            ctx.need("viewer")
+            if get:
+                return store.members(ctx.workspace)
+            if post:
+                ctx.need("owner")
+                body = self.read_body()
+                username, role = body.get("username"), body.get("role")
+                if not isinstance(username, str) or not isinstance(role, str):
+                    raise ValueError("Send a username and a role.")
+                store.set_member(ctx.workspace, username, role)
+                return store.members(ctx.workspace)
+        raise RequestError(405, "Method not allowed for this resource.")
+
+    # ------------------------------------------------------------ HTTP verbs
     def do_GET(self):
         u = urlparse(self.path)
-        try:
-            if u.path in ROUTES:
-                with LOCK:
-                    query = parse_qs(u.query)
-                    if "inventory_id" in query and q1(query, "inventory_id", "") != INV.inventory_id:
-                        self._send(409, b'{"error":"The inventory changed. Reload to inspect the current inventory."}', "application/json")
-                        return
-                    out = ROUTES[u.path](query)
-                self._send(200, json.dumps(out).encode(), "application/json")
-                return
-            rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
-            f = (WEB / rel).resolve()
-            if WEB.resolve() not in f.parents or not f.is_file():
-                self._send(404, b"not found", "text/plain")
-                return
-            ct = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-            self._send(200, f.read_bytes(), ct + ("; charset=utf-8" if ct.startswith(("text", "application/javascript")) else ""))
-        except Exception as e:
-            self._send(500, json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json")
+        if u.path.startswith("/api/"):
+            self.handle_api(u)
+            return
+        rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+        f = (WEB / rel).resolve()
+        if WEB.resolve() not in f.parents or not f.is_file():
+            self._send(404, b"not found", "text/plain")
+            return
+        ct = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        self._send(200, f.read_bytes(), ct + ("; charset=utf-8" if ct.startswith(("text", "application/javascript")) else ""))
 
     def do_POST(self):
-        u = urlparse(self.path)
+        self.handle_api(urlparse(self.path))
+
+    def handle_api(self, u):
+        self.status = 200
         try:
-            n = int(self.headers.get("Content-Length", 0))
-            if u.path != "/api/upload":
-                self._send(404, b"not found", "text/plain")
-                return
-            if n > 8_000_000:
-                raise ValueError("File too large (limit 8 MB).")
-            with LOCK:
-                out = api_upload(json.loads(self.rfile.read(n) or b"{}"))
-            self._send(200, json.dumps(out).encode(), "application/json")
-        except Exception as e:
-            self._send(400, json.dumps({"error": f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e)}).encode(), "application/json")
+            out = self.serve_api(u.path, parse_qs(u.query, max_num_fields=40))
+            self.json(self.status, out)
+        except RequestError as exc:
+            self.json(exc.code, {"error": str(exc)}, exc.headers)
+        except AuthError as exc:
+            self.json(401, {"error": str(exc), "login": True})
+        except Forbidden as exc:
+            self.json(403, {"error": str(exc)})
+        except Busy as exc:
+            self.json(503, {"error": str(exc)}, {"Retry-After": "5"})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:  # noqa: BLE001
+            code, message = error_response(exc, u.path)
+            self.json(code, {"error": message})
 
     def log_message(self, *a):
         pass
 
 
-if __name__ == "__main__":
-    port = int(next((a for a in sys.argv[1:] if a.isdigit()), 8000))
-    host = sys.argv[sys.argv.index("--host") + 1] if "--host" in sys.argv else "127.0.0.1"   # 0.0.0.0 = reachable from other devices
-    class Server(ThreadingHTTPServer):
-        # HTTPServer sets SO_REUSEADDR, which on Windows lets a second server silently bind a port that is
-        # already in use; requests are then split between the two. Claim the port exclusively instead.
-        allow_reuse_address = sys.platform != "win32"
+def error_response(exc, path=""):
+    if isinstance(exc, ValueError):
+        return 400, str(exc)
+    if isinstance(exc, RecordMissing):
+        return 404, str(exc)
+    if isinstance(exc, InventoryChanged):
+        return 409, "The inventory changed. Refresh the page to load the current inventory."
+    if isinstance(exc, sqlite3.Error):
+        logging.exception("Inventory database unavailable")
+        return 503, "Inventory storage is unavailable."
+    logging.error("Error handling %s", path, exc_info=exc)
+    return 500, "The server could not complete this request."
 
-        def server_bind(self):
-            if sys.platform == "win32":
-                import socket
-                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            super().server_bind()
 
+def describe_error(exc):
+    return error_response(exc, "job")[1]
+
+
+class RequestError(Exception):
+    def __init__(self, code, message, headers=None):
+        super().__init__(message)
+        self.code, self.headers = code, headers
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # HTTPServer sets SO_REUSEADDR, which on Windows lets a second server silently bind a port that is
+    # already in use; requests are then split between the two. Claim the port exclusively instead.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            import socket
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionError, TimeoutError, OSError)):
+            return            # failed TLS handshakes, port scans and dropped clients are routine
+        super().handle_error(request, client_address)
+
+
+def backup_loop(store, directory, hours, keep, stop):
+    while True:
+        try:
+            print(f"Backup written: {store.backup(directory, keep)}", flush=True)
+        except (OSError, sqlite3.Error):
+            logging.exception("Backup failed")
+        if stop.wait(hours * 3600):
+            return
+
+
+def main(argv=None):
+    global POOL
+    parser = argparse.ArgumentParser(description="Serve the vulnerability prioritization study and planner.")
+    parser.add_argument("port", nargs="?", type=int, default=8000)
+    parser.add_argument("--host", default="127.0.0.1", help="interface to listen on (0.0.0.0 for every interface)")
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--dataset", choices=("synthetic", "real"), default=os.environ.get("TRIAGE_DATASET"),
+                        help="study artifacts to serve (default: $TRIAGE_DATASET or synthetic)")
+    parser.add_argument("--db", default=os.environ.get("TRIAGE_DB_PATH", str(ROOT / "data/local/workspaces.sqlite3")),
+                        help="SQLite database (default: $TRIAGE_DB_PATH or data/local/workspaces.sqlite3)")
+    parser.add_argument("--team", action="store_true", default=os.environ.get("TRIAGE_TEAM") == "1",
+                        help="require sign-in; workspaces are shared through member roles")
+    parser.add_argument("--certfile", help="PEM certificate chain: serve HTTPS")
+    parser.add_argument("--keyfile", help="PEM private key for --certfile")
+    parser.add_argument("--insecure-http", action="store_true",
+                        help="allow --team without HTTPS on a non-loopback address (not recommended)")
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("TRIAGE_WORKERS", min(2, os.cpu_count() or 1))),
+                        help="solver worker processes for ILP / NSGA-II (0 = run in the request thread)")
+    parser.add_argument("--backup-dir", help="write SQLite backups here at startup and every --backup-hours")
+    parser.add_argument("--backup-hours", type=float, default=24.0)
+    parser.add_argument("--backup-keep", type=int, default=14)
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("port must be between 0 and 65535")
+    if bool(args.certfile) != bool(args.keyfile):
+        parser.error("--certfile and --keyfile go together")
+    if args.workers < 0 or args.backup_hours <= 0 or args.backup_keep < 1:
+        parser.error("--workers must be >= 0, --backup-hours > 0 and --backup-keep >= 1")
+    loopback = args.host in ("127.0.0.1", "localhost", "::1")
+    if args.team and not args.certfile and not loopback and not args.insecure_http:
+        parser.error("--team on a network address needs --certfile/--keyfile (passwords and session cookies "
+                     "would cross the network in clear text). Pass --insecure-http to override.")
+
+    load_study(args.dataset)
     try:
-        srv = Server((host, port), Handler)
+        srv = Server((args.host, args.port), Handler)
     except OSError as e:
-        sys.exit(f"Port {port} is already in use ({e}). Stop the other server or pass a different port.")
+        sys.exit(f"Port {args.port} is already in use ({e}). Stop the other server or pass a different port.")
+    srv.tls, srv.team = bool(args.certfile), args.team
+    if srv.tls:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(args.certfile, args.keyfile)
+        srv.socket = context.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+    srv.inventories = Inventories(Path(args.db))
+    srv.throttle = Throttle()
+    srv.jobs = Jobs(srv.inventories.store)
+    POOL = SolverPool(args.workers)
+    stop = threading.Event()
+    if args.backup_dir:
+        threading.Thread(target=backup_loop, args=(srv.inventories.store, args.backup_dir, args.backup_hours,
+                                                   args.backup_keep, stop), daemon=True).start()
+    if args.team and not srv.inventories.store.users():
+        print("Team mode: no accounts yet. Create one with  python manage.py add-user NAME", flush=True)
     # 127.0.0.1, not "localhost": localhost resolves to ::1 first and may reach a different app on that port.
-    url = f"http://{'127.0.0.1' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}"
-    print(f"Demo running at {url}  (Ctrl+C to stop)", flush=True)
-    if "--no-browser" not in sys.argv:
+    scheme = "https" if srv.tls else "http"
+    url = f"{scheme}://{'127.0.0.1' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{srv.server_port}"
+    print(f"Demo running at {url}  (Ctrl+C to stop)  dataset={DS.name} mode={'team' if args.team else 'local'}",
+          flush=True)
+    if not args.no_browser:
         webbrowser.open(url)
-    srv.serve_forever()
+    with srv:
+        try:
+            srv.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            POOL.shutdown()
+
+
+if __name__ == "__main__":
+    main()
