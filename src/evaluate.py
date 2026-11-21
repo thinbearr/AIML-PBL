@@ -108,6 +108,50 @@ def run_robustness(cves, cfg, RES):
         RES / "robust_summary.csv", index=False)
 
 
+def sensitivity_cases(patches, cfg):
+    """Change one exposure multiplier or all base efforts while keeping hosts, CVEs and prerequisites paired."""
+    yield "baseline", 1., patches
+    network = cfg["network"]
+    for factor in (.5, 1.5):
+        for zone in network["exposure_weight"]:
+            changed = patches.copy()
+            mask = changed.exposure == zone
+            changed.loc[mask, ["benefit", "benefit_epss"]] *= factor
+            yield zone, factor, changed
+        base_hours = patches.ptype.map(network["base_effort_hours"]).to_numpy()
+        yield "base_effort_hours", factor, patches.assign(cost=patches.cost + (factor - 1) * base_hours)
+
+
+def run_sensitivity(cves, cfg, res):
+    oc = cfg["optimize"]
+    rows = []
+    for k in range(cfg["evaluation"]["n_inventories"]):
+        _, patches, links = build_inventory(cves, cfg, cfg["seed"] + k)
+        exposed = links.loc[links.label == 1, "patch_id"].unique()
+        if not len(exposed):
+            continue
+        budget, downtime = .2 * patches.cost.sum(), oc["downtime_fraction"] * patches.downtime.sum()
+        for parameter, factor, changed in sensitivity_cases(patches, cfg):
+            coverage = []
+            for benefit in ("benefit", "benefit_epss"):
+                pb = Problem(changed.assign(benefit=changed[benefit]), budget, downtime)
+                x = select_ilp(pb, oc["ilp_time_limit"])
+                if not pb.feasible(x):
+                    raise ValueError("Infeasible sensitivity plan")
+                coverage.append(100 * np.isin(exposed, changed.loc[x, "patch_id"]).mean())
+            rows.append({"inventory": k, "parameter": parameter, "factor": factor, "ml_ilp": coverage[0],
+                         "epss_ilp": coverage[1], "gap_points": coverage[0] - coverage[1]})
+        print(f"[sensitivity] {k + 1} inventories")
+    summary = pd.DataFrame(rows).groupby(["parameter", "factor"], sort=False).agg(
+        inventories=("inventory", "size"), ml_ilp=("ml_ilp", "mean"), epss_ilp=("epss_ilp", "mean"),
+        gap_points=("gap_points", "mean")).reset_index()
+    baseline = summary[summary.parameter == "baseline"].iloc[0]
+    summary["ml_change_points"] = summary.ml_ilp - baseline.ml_ilp
+    summary["gap_change_points"] = summary.gap_points - baseline.gap_points
+    summary.to_csv(res / "sensitivity_summary.csv", index=False)
+    return summary
+
+
 def main(name=None):
     ds = dataset(name)
     ensure_dirs(ds)
@@ -166,10 +210,21 @@ def main(name=None):
 
     run_extended(cves, cfg, RES)
     run_robustness(cves, cfg, RES)
+    if ds.name == "real":
+        run_sensitivity(cves, cfg, RES)
     pd.set_option("display.width", 200)
     print("\n[eval] mean over", n_inv, "inventories (coverage % of later-KEV CVEs;", ds.label + ")")
     print(summ.round(2).to_string(index=False))
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", choices=["real", "synthetic"])
+    parser.add_argument("--sensitivity-only", action="store_true")
+    args = parser.parse_args()
+    if args.sensitivity_only:
+        ds = dataset(args.dataset or "real")
+        run_sensitivity(load_scored(ds.name), load_config(ds.name), ds.res)
+    else:
+        main(args.dataset)

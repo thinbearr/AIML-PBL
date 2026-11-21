@@ -508,7 +508,9 @@ def api_compare(_):
 
 
 def api_whatif(_):
-    return {"extended": pd.read_csv(DS.res / "extended_summary.csv").to_dict("records"),
+    summary = DS.res / "sensitivity_summary.csv"
+    return {"sensitivity": pd.read_csv(summary).to_dict("records") if summary.exists() else [],
+            "extended": pd.read_csv(DS.res / "extended_summary.csv").to_dict("records"),
             "robust": pd.read_csv(DS.res / "robust_summary.csv").to_dict("records"),
             "gamma": cfg["optimize"]["attack_path_gamma"], "dataset": DS.name}
 

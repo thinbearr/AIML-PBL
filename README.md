@@ -388,6 +388,28 @@ How to read this honestly:
 * Hosts, costs and topology are still simulated. The attack-path NSGA-II variant removes 84.3% of attack-path
   risk at 20%, about the same as ILP (84.2%).
 
+### Exposure and effort sensitivity
+
+Each row uses the same 20 test inventories and the same absolute hour budget (20% of each baseline inventory's
+total cost). Downtime limits and prerequisites stay fixed. Each exposure experiment scales one zone's weight.
+Effort experiments scale all base effort hours together, retaining the downtime penalty.
+
+| Assumption | Factor | ML + ILP exposure coverage | EPSS + ILP | Paired gap (points) |
+|---|---:|---:|---:|---:|
+| Baseline | 1.0 | 50.52% | 46.53% | +3.99 |
+| Internet | 0.5 | 50.35% | 47.10% | +3.25 |
+| Internet | 1.5 | 50.47% | 46.06% | +4.41 |
+| DMZ | 0.5 | 50.22% | 46.70% | +3.52 |
+| DMZ | 1.5 | 50.07% | 46.03% | +4.03 |
+| Internal | 0.5 | 49.48% | 44.40% | +5.08 |
+| Internal | 1.5 | 49.72% | 47.60% | +2.12 |
+| Base effort | 0.5 | 61.07% | 62.42% | **−1.35** |
+| Base effort | 1.5 | 42.32% | 36.92% | +5.40 |
+
+Halving effort lets both strategies cover more exposures. EPSS + ILP leads in that scenario. Run
+`python src/evaluate.py --dataset real --sensitivity-only` to rebuild `results/real/sensitivity_summary.csv`.
+`/api/whatif` and the Extensions page serve this table.
+
 ## Uploading inventories and scanner findings
 
 `POST /api/upload` (or the upload page) accepts a CSV. Header names are matched case-insensitively and one file can
@@ -514,7 +536,7 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
   gradient boosting, interactive demo.
 * **Phase 3:** done — real NVD + KEV + EPSS data and every result re-run; XGBoost; CySecBERT text model (GPU);
   rolling temporal model selection; EPSS stacking; version-aware and scanner-findings import; team mode, HTTPS,
-  backups. Grouped TreeSHAP explanations are available. Left — sensitivity over exposure weights / effort hours;  final report, slides, viva.
+  backups. Grouped TreeSHAP explanations are available. Exposure and effort sensitivity is complete. Left —  final report, slides, viva.
 
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
 gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanations use grouped TreeSHAP for XGBoost and random forests, with group occlusion for other classifiers; charts are hand-written SVG (no Plotly/Streamlit).
