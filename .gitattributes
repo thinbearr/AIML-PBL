@@ -1,0 +1,6 @@
+# Large model and data artifacts are stored with Git LFS, so teammates get them with a normal `git pull`.
+# One-time setup on each machine:  git lfs install   (Git LFS ships with Git for Windows)
+data/**/*.joblib      filter=lfs diff=lfs merge=lfs -text
+data/**/*.parquet     filter=lfs diff=lfs merge=lfs -text
+data/**/*.npy         filter=lfs diff=lfs merge=lfs -text
+data/**/*.safetensors filter=lfs diff=lfs merge=lfs -text

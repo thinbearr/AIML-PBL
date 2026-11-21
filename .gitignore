@@ -5,6 +5,11 @@ __pycache__/
 
 # Raw downloads from NVD / CISA KEV / EPSS (large, re-creatable with src/ingest_real.py)
 data/raw/real/
+data/local/
+
+# CySecBERT encoder weights and description vectors are committed through Git LFS (see .gitattributes);
+# only the resumable embedding cache stays local.
+data/processed/real/emb_chunks/
 
 # Logs and temp files
 *.log
