@@ -1,0 +1,43 @@
+|--- n_refs <= 2.50
+|   |--- class: 0
+|--- n_refs >  2.50
+|   |--- i_H <= 0.50
+|   |   |--- n_refs <= 3.50
+|   |   |   |--- vendor_freq <= 0.00
+|   |   |   |   |--- class: 0
+|   |   |   |--- vendor_freq >  0.00
+|   |   |   |   |--- a_H <= 0.50
+|   |   |   |   |   |--- class: 1
+|   |   |   |   |--- a_H >  0.50
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |--- n_refs >  3.50
+|   |   |   |--- n_refs <= 4.50
+|   |   |   |   |--- vendor_freq <= 0.03
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |   |--- vendor_freq >  0.03
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |--- n_refs >  4.50
+|   |   |   |   |--- n_refs <= 5.50
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |   |--- n_refs >  5.50
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |--- i_H >  0.50
+|   |   |--- vendor_freq <= 0.00
+|   |   |   |--- n_refs <= 3.50
+|   |   |   |   |--- class: 1
+|   |   |   |--- n_refs >  3.50
+|   |   |   |   |--- tf_command <= 0.44
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |   |--- tf_command >  0.44
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |--- vendor_freq >  0.00
+|   |   |   |--- n_refs <= 3.50
+|   |   |   |   |--- tf_function <= 0.03
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |   |--- tf_function >  0.03
+|   |   |   |   |   |--- class: 0
+|   |   |   |--- n_refs >  3.50
+|   |   |   |   |--- n_refs <= 4.50
+|   |   |   |   |   |--- truncated branch of depth 2
+|   |   |   |   |--- n_refs >  4.50
+|   |   |   |   |   |--- truncated branch of depth 2

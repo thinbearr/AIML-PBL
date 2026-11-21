@@ -1,0 +1,195 @@
+{
+  "logreg": {
+    "pr_auc": 0.0353802040327643,
+    "recall@100": 0.053691275167785234,
+    "val_pr_auc": 0.0549349251309014,
+    "brier_raw": 0.11262902676078748,
+    "brier_calibrated": 0.0037075400556802543,
+    "threshold": 0.0456140350877193,
+    "expected_cost": 6298.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.023030431513538254,
+    "selection_score": 0.03898267832221983
+  },
+  "decision_tree": {
+    "pr_auc": 0.03073296066010644,
+    "recall@100": 0.12080536912751678,
+    "val_pr_auc": 0.10156098201005402,
+    "brier_raw": 0.08209729854546385,
+    "brier_calibrated": 0.003918220829506586,
+    "threshold": 0.028089887640449437,
+    "expected_cost": 7189.0,
+    "features": 146,
+    "uses_text": false
+  },
+  "random_forest": {
+    "pr_auc": 0.15449019978587977,
+    "recall@100": 0.2080536912751678,
+    "val_pr_auc": 0.1857903461770786,
+    "brier_raw": 0.005190717389811014,
+    "brier_calibrated": 0.003457022772864377,
+    "threshold": 0.02717391304347826,
+    "expected_cost": 5573.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.14637267268912554,
+    "selection_score": 0.16608150943310207
+  },
+  "gradient_boosting": {
+    "pr_auc": 0.13443371146910782,
+    "recall@100": 0.174496644295302,
+    "val_pr_auc": 0.27374890530710566,
+    "brier_raw": 0.03805268189486363,
+    "brier_calibrated": 0.003716675841770405,
+    "threshold": 0.05517241379310346,
+    "expected_cost": 5664.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.28847508076888506,
+    "selection_score": 0.2811119930379954
+  },
+  "xgboost": {
+    "pr_auc": 0.18712929594338687,
+    "recall@100": 0.2214765100671141,
+    "val_pr_auc": 0.35474160283344447,
+    "brier_raw": 0.013856505202288759,
+    "brier_calibrated": 0.003700377621264639,
+    "threshold": 0.029535865411162376,
+    "expected_cost": 5507.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.37198508919401124,
+    "selection_score": 0.3633633460137279
+  },
+  "rf_bert": {
+    "pr_auc": 0.2057590777191651,
+    "recall@100": 0.22818791946308725,
+    "val_pr_auc": 0.21804176771026454,
+    "brier_raw": 0.003411203916207561,
+    "brier_calibrated": 0.003329303515588487,
+    "threshold": 0.028169014084507043,
+    "expected_cost": 4398.0,
+    "features": 210,
+    "uses_text": true,
+    "fold_a_pr_auc": 0.15356080826562563,
+    "selection_score": 0.1858012879879451
+  },
+  "xgboost_bert": {
+    "pr_auc": 0.1903090451276832,
+    "recall@100": 0.2214765100671141,
+    "val_pr_auc": 0.3628277755514157,
+    "brier_raw": 0.004436538268756879,
+    "brier_calibrated": 0.0036176218444856317,
+    "threshold": 0.02500000037252903,
+    "expected_cost": 5413.0,
+    "features": 210,
+    "uses_text": true,
+    "fold_a_pr_auc": 0.2962036557555476,
+    "selection_score": 0.32951571565348164
+  },
+  "bert_logreg": {
+    "pr_auc": 0.03957863338159042,
+    "recall@100": 0.06040268456375839,
+    "val_pr_auc": 0.0637474110380614,
+    "brier_raw": 0.07669203877627438,
+    "brier_calibrated": 0.0037051572496328306,
+    "threshold": 0.029239766081871343,
+    "expected_cost": 5993.0,
+    "features": 210,
+    "uses_text": true,
+    "fold_a_pr_auc": 0.027770051218172106,
+    "selection_score": 0.04575873112811676
+  },
+  "planner": {
+    "pr_auc": 0.31400818113441153,
+    "recall@100": 0.3221476510067114,
+    "val_pr_auc": 0.5307331622137217,
+    "brier_calibrated": 0.0030378894675350265,
+    "threshold": 0.011297005320333713,
+    "expected_cost": 4934.0,
+    "base_model": "xgboost",
+    "name": "XGBoost + EPSS",
+    "stacked_with_epss": true,
+    "train_scores": "5-fold out-of-fold",
+    "coefficients": {
+      "model_logit": 0.6864,
+      "epss_percentile": 3.8202,
+      "epss_known": -1.6613
+    }
+  },
+  "cvss_baseline": {
+    "pr_auc": 0.009983750684573238,
+    "recall@100": 0.020134228187919462
+  },
+  "epss_baseline": {
+    "pr_auc": 0.26458032076066207,
+    "recall@100": 0.30201342281879195
+  },
+  "_meta": {
+    "n_train": 47925,
+    "n_val": 28815,
+    "n_test": 39629,
+    "test_positives": 149,
+    "cost_ratio_fn_fp": "50:1",
+    "data": "REAL (NVD + CISA KEV + EPSS)",
+    "dataset": "real",
+    "planner_model": "XGBoost + EPSS",
+    "model_names": {
+      "logreg": "Logistic regression",
+      "decision_tree": "Decision tree",
+      "random_forest": "Random Forest",
+      "gradient_boosting": "Gradient boosting",
+      "xgboost": "XGBoost",
+      "rf_bert": "Random Forest + CySecBERT",
+      "xgboost_bert": "XGBoost + CySecBERT",
+      "bert_logreg": "CySecBERT linear probe"
+    },
+    "text_model": {
+      "encoder": "markusbayer/CySecBERT",
+      "parameters": "109.5M",
+      "pooling": "mean of last hidden states",
+      "max_tokens": 128,
+      "dimensions": 768,
+      "pca_components": 64,
+      "pca_variance_explained": 0.8183
+    },
+    "selection": "planner base model = best mean PR-AUC over two rolling validation years",
+    "selection_years": [
+      2022,
+      2023
+    ],
+    "sources": {
+      "nvd": {
+        "published_from": "2020-11-03",
+        "published_to": "2024-12-31",
+        "downloaded": "2026-11-21",
+        "cves": 116369
+      },
+      "kev": {
+        "catalog_version": "2026.11.20",
+        "released": "2026-11-20",
+        "entries": 1790
+      },
+      "epss": {
+        "snapshots": 45,
+        "first": "2021-04-14",
+        "last": "2025-01-01",
+        "known_share": 0.8771,
+        "note": "EPSS at decision time = first snapshot on or after publication, at most 31 days later; otherwise epss_known = 0."
+      },
+      "label": "exploited = added to CISA KEV within 365 days of publication",
+      "censoring": "only CVEs published at least 365 days before the KEV release (2026-11-20) and on or after 2020-11-03 (365-day window overlaps the KEV catalog, launched 2021-11-03)",
+      "splits": {
+        "train_end": "2022-12-31",
+        "val_end": "2023-12-31"
+      },
+      "version_ranges": {
+        "rows": 68520,
+        "cves": 10450,
+        "supported_product_cves": 10450,
+        "supported_with_ranges": 10450
+      }
+    }
+  }
+}

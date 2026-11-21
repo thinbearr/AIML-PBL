@@ -1,0 +1,32 @@
+{
+  "nvd": {
+    "published_from": "2020-11-03",
+    "published_to": "2024-12-31",
+    "downloaded": "2026-11-21",
+    "cves": 116369
+  },
+  "kev": {
+    "catalog_version": "2026.11.20",
+    "released": "2026-11-20",
+    "entries": 1790
+  },
+  "epss": {
+    "snapshots": 45,
+    "first": "2021-04-14",
+    "last": "2025-01-01",
+    "known_share": 0.8771,
+    "note": "EPSS at decision time = first snapshot on or after publication, at most 31 days later; otherwise epss_known = 0."
+  },
+  "label": "exploited = added to CISA KEV within 365 days of publication",
+  "censoring": "only CVEs published at least 365 days before the KEV release (2026-11-20) and on or after 2020-11-03 (365-day window overlaps the KEV catalog, launched 2021-11-03)",
+  "splits": {
+    "train_end": "2022-12-31",
+    "val_end": "2023-12-31"
+  },
+  "version_ranges": {
+    "rows": 68520,
+    "cves": 10450,
+    "supported_product_cves": 10450,
+    "supported_with_ranges": 10450
+  }
+}

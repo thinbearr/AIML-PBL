@@ -1,35 +1,78 @@
 {
   "logreg": {
-    "pr_auc": 0.08954074729776318,
+    "pr_auc": 0.08953825901168798,
     "recall@100": 0.14772727272727273,
-    "brier_raw": 0.10912596736326931,
-    "brier_calibrated": 0.016745634304414104,
+    "val_pr_auc": 0.130053153460191,
+    "brier_raw": 0.10912637231420035,
+    "brier_calibrated": 0.01674566296787946,
     "threshold": 0.032407407407407406,
-    "expected_cost": 2506.0
+    "expected_cost": 2506.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.08215811910351702,
+    "selection_score": 0.10610563628185402
   },
   "decision_tree": {
     "pr_auc": 0.036283658315892156,
     "recall@100": 0.022727272727272728,
+    "val_pr_auc": 0.03537709621287738,
     "brier_raw": 0.17465658258555905,
     "brier_calibrated": 0.01670349624743967,
     "threshold": 0.02945524902101055,
-    "expected_cost": 2708.0
+    "expected_cost": 2708.0,
+    "features": 146,
+    "uses_text": false
   },
   "random_forest": {
     "pr_auc": 0.09331871936980185,
     "recall@100": 0.14772727272727273,
+    "val_pr_auc": 0.07015365917890086,
     "brier_raw": 0.02342194352028387,
     "brier_calibrated": 0.01636583109657369,
     "threshold": 0.02452316076294278,
-    "expected_cost": 2243.0
+    "expected_cost": 2243.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.09288004426522596,
+    "selection_score": 0.08151685172206341
   },
   "gradient_boosting": {
     "pr_auc": 0.08145743256447473,
     "recall@100": 0.125,
+    "val_pr_auc": 0.09542090643649666,
     "brier_raw": 0.06828279350930706,
     "brier_calibrated": 0.016497658453401627,
     "threshold": 0.02304147465437788,
-    "expected_cost": 2479.0
+    "expected_cost": 2479.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.09540967653873648,
+    "selection_score": 0.09541529148761657
+  },
+  "xgboost": {
+    "pr_auc": 0.09102544936663207,
+    "recall@100": 0.13636363636363635,
+    "val_pr_auc": 0.10613072522180407,
+    "brier_raw": 0.033996010584337766,
+    "brier_calibrated": 0.01636736676995312,
+    "threshold": 0.03448275849223137,
+    "expected_cost": 2461.0,
+    "features": 146,
+    "uses_text": false,
+    "fold_a_pr_auc": 0.10494605014007188,
+    "selection_score": 0.10553838768093798
+  },
+  "planner": {
+    "pr_auc": 0.07915471001211709,
+    "recall@100": 0.13636363636363635,
+    "val_pr_auc": 0.13091346296937392,
+    "brier_calibrated": 0.01674566296787946,
+    "threshold": 0.032407407407407406,
+    "expected_cost": 2506.0,
+    "base_model": "logreg",
+    "name": "Logistic regression",
+    "stacked_with_epss": false,
+    "train_scores": "5-fold out-of-fold"
   },
   "cvss_baseline": {
     "pr_auc": 0.045767848208528514,
@@ -45,6 +88,24 @@
     "n_test": 5102,
     "test_positives": 88,
     "cost_ratio_fn_fp": "50:1",
-    "data": "SYNTHETIC (prototype)"
+    "data": "SYNTHETIC (prototype)",
+    "dataset": "synthetic",
+    "planner_model": "Logistic regression",
+    "model_names": {
+      "logreg": "Logistic regression",
+      "decision_tree": "Decision tree",
+      "random_forest": "Random Forest",
+      "gradient_boosting": "Gradient boosting",
+      "xgboost": "XGBoost",
+      "rf_bert": "Random Forest + CySecBERT",
+      "xgboost_bert": "XGBoost + CySecBERT",
+      "bert_logreg": "CySecBERT linear probe"
+    },
+    "text_model": null,
+    "selection": "planner base model = best mean PR-AUC over two rolling validation years",
+    "selection_years": [
+      2021,
+      2022
+    ]
   }
 }
