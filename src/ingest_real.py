@@ -253,11 +253,14 @@ def download_epss(end=None):
         f = out / f"epss_{d}.csv.gz"
         if not f.exists():
             raw = None
-            for host in ("epss.empiricalsecurity.com", "epss.cyentia.com"):   # current host, then the old one
+            urls = [f"https://{host}/epss_scores-{d}.csv.gz"
+                    for host in ("epss.empiricalsecurity.com", "epss.cyentia.com")]
+            urls.append(f"https://raw.githubusercontent.com/empiricalsec/epss_scores/main/{d.year}/epss_scores-{d}.csv.gz")
+            for url in urls:
                 try:
-                    raw = fetch(f"https://{host}/epss_scores-{d}.csv.gz", tries=2)
+                    raw = fetch(url, tries=2)
                 except (RuntimeError, urllib.error.HTTPError) as e:
-                    log(f"EPSS {d} from {host}: {e}")
+                    log(f"EPSS {d} from {urllib.parse.urlparse(url).hostname}: {e}")
                     continue
                 if raw:
                     break

@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from build_real import label_outcomes
+from build_real import add_epss, label_outcomes
 from common import load_config
 from model import PlannerModel, stack_features
 from refresh import score_batch
@@ -25,6 +26,20 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(list(actual.label.iloc[:2]), [0, 1])
         self.assertTrue(pd.isna(actual.at["d", "label"]))
         self.assertTrue(pd.isna(actual.at["d", "kev_date"]))
+
+    def test_latest_snapshot_respects_publication_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for day, score in [("2025-01-01", .1), ("2025-02-01", .2)]:
+                path = Path(tmp) / f"epss_{day}.csv.gz"
+                pd.DataFrame({"cve": ["a", "b", "c", "d"], "epss": score}).to_csv(path, index=False)
+                paths.append(path)
+            frame = pd.DataFrame({"cve_id": list("abcd"), "published": pd.to_datetime(
+                ["2025-01-01", "2024-12-31", "2024-10-30", "2025-02-02"])})
+            live = add_epss(frame.copy(), paths, live=True)
+            self.assertEqual(list(live.epss_known), [1, 1, 0, 0])
+            self.assertEqual(list(live.epss), [.2, .1, 0., 0.])
+            self.assertEqual(list(add_epss(frame, paths).epss), [.1, .1, 0., 0.])
 
     def test_initial_receipt_excludes_enrichment(self):
         pub = receipt_features([("Description", "Original"), ("Reference", "url"),

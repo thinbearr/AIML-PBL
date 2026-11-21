@@ -157,7 +157,9 @@ class StartupTest(unittest.TestCase):
     def test_https(self):
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = Path(tmp, "cert.pem"), Path(tmp, "key.pem")
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            config = Path(tmp, "openssl.cnf")
+            config.write_text("[req]\ndistinguished_name=dn\n[dn]\n", encoding="ascii")
+            subprocess.run(["openssl", "req", "-config", str(config), "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                             "-keyout", str(key), "-out", str(cert), "-subj", "/CN=127.0.0.1",
                             "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True)
             db = Path(tmp, "tls.sqlite3")

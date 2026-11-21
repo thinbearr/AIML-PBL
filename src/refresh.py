@@ -77,6 +77,10 @@ def main():
     parser.add_argument("--retrain", action="store_true")
     args = parser.parse_args()
     ingest_real.main()
+    if not args.retrain and (build_real.REAL / "epss/epss_2024-12-01.csv.gz").exists():
+        manifest = json.loads(dataset("real").manifest.read_text(encoding="utf-8"))
+        if "2024-12-01" not in manifest["epss"].get("dates", []):
+            print("The December 2024 EPSS snapshot is available. Run with --retrain to rebuild the study.")
     if args.retrain:
         subprocess.run([sys.executable, str(ROOT / "run_pipeline.py"), "--dataset", "real"], check=True)
     rescore()

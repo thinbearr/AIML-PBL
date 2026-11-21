@@ -67,5 +67,5 @@ def predictors(df):
     out = df.copy()
     for col in df:
         if col.startswith("pub_"):
-            out[col[4:]] = df[col].combine_first(df[col[4:]])
+            out[col[4:]] = df[col].where(df[col].notna(), df[col[4:]])
     return out

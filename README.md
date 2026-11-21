@@ -145,7 +145,7 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path: NS
 | `data/processed/real/text_encoder/`, `desc_embeddings.npy` | CySecBERT weights (439 MB) and the 768-d vector of every description (179 MB) |
 | `results/real/`, `results/` | Metrics (`model_metrics.json`), backtest, calibration, robustness, Pareto results |
 | `config.yaml` | Every assumption: splits, costs, exposure weights, solver settings; `real:` holds real-study overrides |
-| `tests/` | 20 tests: HTTP integration (local and team mode, HTTPS), importer, versions, models |
+| `tests/` | Automated tests: HTTP integration (local and team mode, HTTPS), importer, versions, models |
 
 Common commands: `start.bat` (or `python server.py 8000 --dataset real`); `python -m unittest discover -s tests`;
 `python run_pipeline.py --dataset real` to rebuild (uses cached downloads and embeddings when present).
@@ -222,7 +222,7 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
 * **EPSS at decision time:** the first snapshot on or after publication, if it is at most 31 days later (EPSS
   started 2021-04-14; snapshots are monthly after that). Otherwise `epss_known = 0`, because a later snapshot already
   reflects exploitation after the decision. The 2024-12-01 snapshot was refused by both EPSS hosts at download time,
-  so early-December 2024 CVEs use the 2025-01-01 one. Re-running `ingest_real.py` fills gaps.
+  and again during the November 2026 refresh. The official GitHub archive also lacks that day. The next available monthly snapshot is January 1, subject to the same 31-day rule. The downloader retries gaps on each refresh.
 * **Models:** logistic regression, decision tree, random forest, gradient boosting and XGBoost on the
   publication-time features (CVSS vector, CWE, vendor/product frequency, 100 TF-IDF description terms, reference
   count), plus three deep-learning text models built on **CySecBERT** (see below): random forest, XGBoost and a
@@ -238,7 +238,7 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
   training years and v3 in the test year use different scales. The percentile is stable across versions. The
   synthetic study keeps EPSS as a baseline only, because there it is a noisy copy of the hidden ground truth.
   Training-period CVEs get 5-fold out-of-fold scores, so uploads that match old CVEs never see in-sample
-  (overconfident) probabilities.
+  (overconfident) probabilities. The CVE detail API returns the stored out-of-fold probability and labels its source. For those rows, the explanation describes the final fitted base classifier.
 * **Product:** each CVE is attributed to its most frequent CPE product, except that one of the 40 supported products
   with version ranges wins (CVE-2021-44228 is `log4j`, not one of the Cisco products that bundle it).
 
@@ -310,6 +310,16 @@ product frequencies use unknown when publication CPEs are unavailable. Current N
 Live EPSS uses the latest snapshot if it falls within 31 days after publication, otherwise the first eligible historical
 snapshot. Historical study features were extracted from downloaded NVD records and may include retrospective enrichment.
 The reported metrics therefore describe the frozen historical study. Models score the project's CVSS-v3 corpus.
+
+| Bundled operational refresh | CVEs | KEV follow-up |
+|---|---:|---|
+| Published 2025-01-01 through 2026-11-21 UTC | 137,336 | KEV release 2026-11-20 |
+| Mature post-study | 40,160 | 167 positives |
+| Unlabelled | 97,176 | Outcomes pending |
+
+The latest EPSS snapshot is 2026-11-21. All 137,336 rows have a planner probability and a publication description.
+The 116,369 historical study CVEs remain available, giving **253,705** scored CVEs in the real server.
+`/api/health` reports the loaded operational snapshot.
 
 In **Windows Task Scheduler**, create a daily task. Set **Program/script** to the absolute path printed by
 `python -c "import sys; print(sys.executable)"`, **Add arguments** to `src/refresh.py` and **Start in** to the

@@ -11,7 +11,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 
 ## Commands
 - Run the site: `start.bat` (Windows) or `python server.py 8000 --dataset real` → http://127.0.0.1:8000
-- Tests (20, ~1 min, start real servers on free ports): `python -m unittest discover -s tests`
+- Tests (start real servers on free ports; real-study checks require hydrated LFS artifacts): `python -m unittest discover -s tests`
 - Rebuild the real study: `python run_pipeline.py --dataset real` (downloads, embeddings and the raw NVD cache are
   reused when present; a full model + backtest run takes ~15 min on CPU)
 - Synthetic study: `python run_pipeline.py`

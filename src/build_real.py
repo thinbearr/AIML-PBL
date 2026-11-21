@@ -190,7 +190,7 @@ def main():
                 "cves": int(len(df))},
         "kev": {"catalog_version": kev_j.get("catalogVersion"), "released": str(kev_release.date()),
                 "entries": len(kev_j["vulnerabilities"])},
-        "epss": {"snapshots": len(snaps), "first": snaps[0].name[5:15] if snaps else None,
+        "epss": {"snapshots": len(snaps), "dates": [s.name[5:15] for s in snaps], "first": snaps[0].name[5:15] if snaps else None,
                  "last": snaps[-1].name[5:15] if snaps else None, "known_share": round(float(df.epss_known.mean()), 4),
                  "note": "EPSS at decision time = first snapshot on or after publication, at most 31 days later; "
                          "otherwise epss_known = 0."},

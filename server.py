@@ -54,6 +54,7 @@ ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
 # Study data, filled by load_study(). Kept out of import time so solver worker processes (which re-import the
 # main module on Windows) stay small.
 DS = cfg = SCORED = OPEN_CVES = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
+LIVE_INFO = None
 TREE_EXPLAINER = None
 BASE_RAW = 0.0
 POOL = SolverPool(0)
@@ -61,7 +62,8 @@ POOL = SolverPool(0)
 
 def load_study(name=None):
     global DS, cfg, SCORED, OPEN_CVES, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
-    global TREE_EXPLAINER
+    global TREE_EXPLAINER, LIVE_INFO
+    LIVE_INFO = None
     DS = dataset(name)
     cfg = load_config(DS.name)
     needed = [DS.proc / "scored_cves.parquet", DS.proc / "model.joblib", DS.res / "model_metrics.json", DS.raw]
@@ -85,6 +87,7 @@ def load_study(name=None):
         live = pd.read_parquet(live_path)
         if live.attrs.get("model_sha256") != hashlib.sha256((DS.proc / "model.joblib").read_bytes()).hexdigest():
             raise RuntimeError("Live scores belong to a different model. Run python src/refresh.py.")
+        LIVE_INFO = {**live.attrs, "cves": len(live), "unlabelled": int(live.label.isna().sum()) if len(live) else 0}
         if len(live):
             ranges = [{"cve_id": cid, **entry} for cid, entries in zip(live.cve_id, live.pop("affected"))
                       for entry in entries]
@@ -131,7 +134,7 @@ def planner_matrix(cve_ids):
 
 def provenance():
     return {"name": DS.name, "label": DS.label, "sources": MODEL_METRICS["_meta"].get("sources"),
-            "version_matching": RANGES is not None}
+            "version_matching": RANGES is not None, "live": LIVE_INFO}
 
 
 class Inv:
@@ -399,14 +402,13 @@ def api_cve(q, inv):
     matches = np.flatnonzero(SCORED.cve_id.to_numpy() == cid)
     if not len(matches):
         raise RecordMissing("CVE not found in the study dataset.")
-    r, iso = SCORED.iloc[int(matches[0])], MODEL["iso"]
+    r = SCORED.iloc[int(matches[0])]
     x = planner_matrix([cid])
     raw_full = float(PLANNER.raw(x)[0])
-    full = float(iso.predict([raw_full])[0])
+    full = float(r.p_exploit)
     stacked = None
     if MODEL.get("stack") is not None:   # real data: the planner's probability combines the model with EPSS
         row = RAWDF.loc[[cid]]
-        full = float(MODEL["stack"].predict_proba(model_mod.stack_features([raw_full], row))[0, 1])
         stacked = {"epss_percentile": float(row.epss_pct.iloc[0]), "epss_known": bool(row.epss_known.iloc[0])}
     shap = TREE_EXPLAINER.explain(x, GROUPS) if TREE_EXPLAINER is not None else None
     if shap:
@@ -421,7 +423,7 @@ def api_cve(q, inv):
     inv_rows = inv.links[inv.links.cve_id == cid]
     return {"cve_id": cid, "product": r["product"], "vendor": r.vendor, "type": r.ptype,
             "published": str(r.published.date()), "cvss": float(r.cvss), "epss": round(float(r.epss), 3),
-            "p_exploit": full, "description": r.description, "cwe": int(r.cwe), "split": r.split,
+            "p_exploit": full, "score_source": "out_of_fold" if r.split == "train" else "stored", "description": r.description, "cwe": int(r.cwe), "split": r.split,
             "label": int(r.label) if pd.notna(r.label) else None, "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
             "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW,
             "contrib": contrib, "shap": shap, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
@@ -751,7 +753,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health" and get:
             store.check()
             return {"status": "ok", "storage": "sqlite", "dataset": DS.name, "dataset_label": DS.label,
-                    "scored_cves": len(SCORED), "version_matching": RANGES is not None,
+                    "scored_cves": len(SCORED), "live": LIVE_INFO, "version_matching": RANGES is not None,
                     "mode": "team" if self.server.team else "local", "tls": self.server.tls,
                     "solver_workers": POOL.workers}
         if path in ("/api/session", "/api/login", "/api/logout") or path.startswith("/api/workspaces"):
