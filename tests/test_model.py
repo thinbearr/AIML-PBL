@@ -50,6 +50,22 @@ class PlannerModelTest(unittest.TestCase):
         self.assertEqual(list(x.bert_0), list(masked.bert_0))
         self.assertTrue((x.vendor_freq == .3).all())
 
+    def test_tree_shap_groups_reconstruct_base_output(self):
+        from explain import TreeAttribution
+        from sklearn.ensemble import RandomForestClassifier
+        from xgboost import XGBClassifier
+        from scipy.special import expit
+        x = self.X.rename(columns={"f4": "bert_0"})
+        groups = {"Classic": list(x.columns[:-1]), "Description meaning (CySecBERT)": ["bert_0"]}
+        for key, est in [("rf_bert", RandomForestClassifier(n_estimators=6, random_state=7)),
+                         ("xgboost", XGBClassifier(n_estimators=6, random_state=7))]:
+            pm = PlannerModel(key, est.fit(x, self.y))
+            result = TreeAttribution(pm).explain(x.iloc[:1], groups)
+            total = result["baseline"] + sum(c["delta"] for c in result["contrib"])
+            self.assertAlmostEqual(total, result["output"], places=5)
+            self.assertAlmostEqual(expit(total) if key == "xgboost" else total, pm.raw(x.iloc[:1])[0], places=5)
+            self.assertEqual({c["group"] for c in result["contrib"]}, set(groups))
+
     def test_stack_features(self):
         df = pd.DataFrame({"epss_pct": [0.9, 0.2], "epss_known": [1, 0]})
         Z = stack_features([0.5, 0.01], df)

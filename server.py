@@ -35,6 +35,7 @@ WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT / "src"))
 from common import dataset, load_config  # noqa: E402
 import model as model_mod  # noqa: E402,F401  (needed to unpickle the featurizer)
+from explain import TreeAttribution
 from publication import predictors
 import planner_worker  # noqa: E402
 from data_synth import PRODUCTS  # noqa: E402
@@ -53,12 +54,14 @@ ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
 # Study data, filled by load_study(). Kept out of import time so solver worker processes (which re-import the
 # main module on Windows) stay small.
 DS = cfg = SCORED = OPEN_CVES = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
+TREE_EXPLAINER = None
 BASE_RAW = 0.0
 POOL = SolverPool(0)
 
 
 def load_study(name=None):
     global DS, cfg, SCORED, OPEN_CVES, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
+    global TREE_EXPLAINER
     DS = dataset(name)
     cfg = load_config(DS.name)
     needed = [DS.proc / "scored_cves.parquet", DS.proc / "model.joblib", DS.res / "model_metrics.json", DS.raw]
@@ -107,6 +110,8 @@ def load_study(name=None):
         "EPSS inside the model": [c for c in cols if c in ("epss", "epss_known")],
     }
     GROUPS = {g: c for g, c in GROUPS.items() if c}
+    TREE_EXPLAINER = (TreeAttribution(PLANNER) if PLANNER.key in
+                      {"xgboost", "xgboost_bert", "random_forest", "rf_bert"} else None)
     RANGES = RangeIndex(affected) if affected is not None else None
 
 
@@ -403,19 +408,23 @@ def api_cve(q, inv):
         row = RAWDF.loc[[cid]]
         full = float(MODEL["stack"].predict_proba(model_mod.stack_features([raw_full], row))[0, 1])
         stacked = {"epss_percentile": float(row.epss_pct.iloc[0]), "epss_known": bool(row.epss_known.iloc[0])}
-    contrib = []
-    for g, cols in GROUPS.items():  # marginalise one feature group over 80 real CVEs (isotonic is a step function)
-        xo = pd.concat([x] * len(XBG), ignore_index=True)
-        xo[cols] = XBG[cols].to_numpy()
-        contrib.append({"group": g, "delta": raw_full - float(PLANNER.raw(xo).mean())})
-    contrib.sort(key=lambda c: -abs(c["delta"]))
+    shap = TREE_EXPLAINER.explain(x, GROUPS) if TREE_EXPLAINER is not None else None
+    if shap:
+        contrib = shap["contrib"]
+    else:
+        contrib = []
+        for g, cols in GROUPS.items():  # marginalise one feature group over 80 real CVEs (isotonic is a step function)
+            xo = pd.concat([x] * len(XBG), ignore_index=True)
+            xo[cols] = XBG[cols].to_numpy()
+            contrib.append({"group": g, "delta": raw_full - float(PLANNER.raw(xo).mean())})
+        contrib.sort(key=lambda c: -abs(c["delta"]))
     inv_rows = inv.links[inv.links.cve_id == cid]
     return {"cve_id": cid, "product": r["product"], "vendor": r.vendor, "type": r.ptype,
             "published": str(r.published.date()), "cvss": float(r.cvss), "epss": round(float(r.epss), 3),
             "p_exploit": full, "description": r.description, "cwe": int(r.cwe), "split": r.split,
             "label": int(r.label) if pd.notna(r.label) else None, "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
             "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW,
-            "contrib": contrib, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
+            "contrib": contrib, "shap": shap, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
             "model_name": PLANNER.name,
             "rank_pct": float((SCORED.p_exploit >= full).mean() * 100), "dataset": DS.name}
 

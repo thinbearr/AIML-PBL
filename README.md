@@ -242,6 +242,15 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
 * **Product:** each CVE is attributed to its most frequent CPE product, except that one of the 40 supported products
   with version ranges wins (CVE-2021-44228 is `log4j`, not one of the Cisco products that bundle it).
 
+### Explaining a CVE
+
+`/api/cve` returns ranked `contrib` entries with `group` and `delta`. For tree planners the additional `shap`
+object includes the method, baseline, output, units and grouped contributions. The baseline plus all group deltas
+equals the base classifier's output (XGBoost log odds or forest positive-class probability). CySecBERT principal
+components form the “Description meaning (CySecBERT)” group for text models. The EPSS stacker acts afterward.
+SHAP 0.49.1 supports the project's NumPy pin. Its TreeExplainer reads forests directly. XGBoost 3.4's vector
+intercept needs XGBoost's native exact TreeSHAP implementation. Other classifier families retain group occlusion.
+
 ### Calibration history
 
 The deployed EPSS stacker already fits on the last labelled validation year. After examining the 2024 reliability
@@ -505,8 +514,7 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
   gradient boosting, interactive demo.
 * **Phase 3:** done — real NVD + KEV + EPSS data and every result re-run; XGBoost; CySecBERT text model (GPU);
   rolling temporal model selection; EPSS stacking; version-aware and scanner-findings import; team mode, HTTPS,
-  backups. Left — SHAP explanations; sensitivity over exposure weights / effort hours;  final report, slides, viva.
+  backups. Grouped TreeSHAP explanations are available. Left — sensitivity over exposure weights / effort hours;  final report, slides, viva.
 
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
-gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanation uses
-group occlusion (not SHAP); charts are hand-written SVG (no Plotly/Streamlit).
+gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanations use grouped TreeSHAP for XGBoost and random forests, with group occlusion for other classifiers; charts are hand-written SVG (no Plotly/Streamlit).
