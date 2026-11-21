@@ -153,10 +153,13 @@ def version_ranges(nvd, df):
            if isinstance(lst, list) for a in lst]
     aff = pd.DataFrame(aff, columns=["cve_id", "product", "version", "start_incl", "start_excl", "end_incl", "end_excl",
                                      "nvd_product"])
-    # NVD names Windows Server editions in the CPE product (windows_server_2019:-); expose the edition as the version
-    # so an inventory row "Windows Server 2019" matches only that edition's CVEs.
-    ed = (aff["product"] == "windows_server") & aff["nvd_product"].str.startswith("windows_server_")         & aff["version"].isin(["*", "-", ""])
-    aff.loc[ed, "version"] = aff.loc[ed, "nvd_product"].str[len("windows_server_"):]
+    # The CPE product carries the OS edition independently of its exact build or range bounds.
+    windows = aff["product"].eq("windows_server")
+    aff["edition"] = ""
+    aff.loc[windows, "edition"] = (aff.loc[windows, "nvd_product"].str.removeprefix("windows_server")
+                                    .str.strip("_").str.replace("_", " ", regex=False))
+    r2 = windows & aff.version.eq("r2") & ~aff.edition.str.endswith("r2")
+    aff.loc[r2, "edition"] += " r2"
     aff = aff.drop(columns="nvd_product")
     aff = aff[aff.cve_id.isin(df.cve_id)].drop_duplicates().reset_index(drop=True)
     return aff

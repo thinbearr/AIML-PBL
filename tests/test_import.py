@@ -93,6 +93,23 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(m["not_affected_total"], 0)
         self.assertTrue(any("assumed present" in n for n in report["notes"]))
 
+    def test_windows_build_kb_and_missing_bounds(self):
+        ranges = RangeIndex(pd.DataFrame([
+            ("CVE-2024-0007", "windows_server", "*", "", "", "", "10.0.17763.5329", "2019"),
+            ("CVE-2024-0008", "windows_server", "*", "", "", "", "", "2019"),
+        ], columns=["cve_id", "product", "version", "start_incl", "start_excl", "end_incl", "end_excl", "edition"]))
+        for level, expected in [("10.0.17763.5328", 2), ("10.0.17763.5329", 1), ("KB5034127", 1),
+                                ("KB9999999", 2), ("", 2)]:
+            with self.subTest(level=level):
+                text = f"host,software,os_build\nwin,Windows Server 2019,{level}\nwin,IIS 10.0,\n"
+                items, report, *_ = parse(text, SCORED, OPEN, ranges, KNOWN)
+                got = items_by(items)
+                self.assertEqual(len(got[("win", "windows_server")].cve_ids), expected)
+                self.assertIn("CVE-2024-0008", got[("win", "windows_server")].cve_ids)
+                self.assertEqual(report["matching"]["windows_build_fallback_total"], 1)
+                self.assertEqual(report["matching"]["serviced_by_os_total"], 1)
+                self.assertFalse(got[("win", "iis")].cve_ids)
+
     def test_shared_cves_counted_once_and_iis_serviced_by_windows(self):
         text = "host,software,version\napp,OpenSSL,3.0\napp,Node.js,20.1\napp,Windows Server 2019,\napp,IIS,10.0\n"
         items, report, *_ = parse(text, SCORED, OPEN, RANGES, KNOWN)

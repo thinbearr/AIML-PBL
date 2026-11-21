@@ -426,6 +426,14 @@ Optional columns: `exposure` (internet/dmz/internal), `criticality` (1-5 or low�
 `requires` (a product on the same host that must be patched first, or `os`). Uploads no longer invent random
 dependencies: without a `requires` column there are none. `web/sample_inventory.csv` shows the format.
 
+Windows Server uploads accept `os_build` or `kb` alongside the edition, for example
+`host,software,os_build` followed by `srv1,Windows Server 2019,10.0.17763.5329`. The equivalent
+`KB5034127` also works in the level column or software name. The importer compares exact builds and inclusive
+or exclusive NVD bounds within the matching edition. Edition-only NVD entries remain possible matches.
+`report.matching.windows_build_fallback` lists rows with unresolved builds or ranges. IIS on a Windows host
+continues to appear under “serviced by the OS”. The offline KB lookup contains 537 build/KB pairs from the
+[Microsoft Windows Server release history](https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info).
+
 Version comparison handles dotted numbers, letter patch levels (`1.1.1k`) and pre-releases (`2.0rc1`). It is not a
 complete implementation of every vendor's scheme.
 

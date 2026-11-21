@@ -24,7 +24,7 @@
     "val_end": "2023-12-31"
   },
   "version_ranges": {
-    "rows": 68520,
+    "rows": 69728,
     "cves": 10450,
     "supported_product_cves": 10450,
     "supported_with_ranges": 10450

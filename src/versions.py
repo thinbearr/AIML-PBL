@@ -9,7 +9,10 @@ ignored ("1.18" == "1.18.0"), a letter suffix sorts after the bare number ("1.1.
 words (alpha, beta, rc, pre, dev) sort before the release ("2.0rc1" < "2.0"). This covers the products the planner supports;
 it is not a full implementation of every vendor's versioning scheme.
 """
+import csv
 import re
+from collections import defaultdict
+from pathlib import Path
 from functools import lru_cache
 
 PRE = {"alpha", "beta", "rc", "pre", "preview", "dev"}   # not "a"/"b": OpenSSL uses letters as patch levels
@@ -59,6 +62,42 @@ def extract_version(text):
     return (m.group(1) + (" " + m.group(2) if m.group(2) else "")).lower()
 
 
+BUILD = re.compile(r"(?<![\d.])(?:10\.0\.)?(\d{5})\.(\d+)(?![\d.])")
+KB = re.compile(r"\bKB\d{6,8}\b", re.I)
+SERVER_LINES = {"14393": "2016", "17763": "2019", "20348": "2022", "26100": "2025"}
+
+
+@lru_cache(maxsize=1)
+def kb_builds():
+    builds = defaultdict(set)
+    with (Path(__file__).resolve().parents[1] / "data/windows_server_kb.csv").open() as source:
+        for row in csv.DictReader(source):
+            builds[row["kb"]].add(row["build"])
+    return builds
+
+
+def windows_level(software, version, level):
+    """Resolve edition and build separately. Ambiguous KBs retain the edition-only fallback."""
+    text = " ".join([software, version, level])
+    edition = re.search(r"\b(2003|2008|2012|2016|2019|2022|2025)(?:[ _-]+(r2|23h2))?\b",
+                        text.replace("_", " "), re.I)
+    edition = " ".join(v.lower() for v in edition.groups() if v) if edition else ""
+    kb, build = KB.search(text), BUILD.search(text)
+    if build:
+        build = f"10.0.{build[1]}.{build[2]}"
+    elif kb:
+        candidates = kb_builds().get(kb[0].upper(), set())
+        if edition:
+            candidates = {b for b in candidates if SERVER_LINES.get(b.split(".")[2]) == edition}
+        build = next(iter(candidates)) if len(candidates) == 1 else None
+    if build:
+        family = SERVER_LINES.get(build.split(".")[2])
+        if family and edition and family != edition:
+            raise ValueError(f"OS build {build} conflicts with Windows Server {edition}.")
+        edition = edition or family or ""
+    return edition, build
+
+
 class RangeIndex:
     """CVE ids affecting (product, version), from the cve_affected table built by src/build_real.py."""
 
@@ -70,7 +109,36 @@ class RangeIndex:
     def has(self, product):
         return product in self.by_product
 
+    @lru_cache(maxsize=1024)
+    def windows_affecting(self, edition, build):
+        matched, unresolved = set(), set()
+        for row in self.by_product.get("windows_server", ()):
+            exact = row.version
+            edition_value = getattr(row, "edition", "")
+            row_edition = edition_value if isinstance(edition_value, str) else ""
+            if not row_edition and exact not in ANY:
+                m = BUILD.fullmatch(exact)
+                row_edition = SERVER_LINES.get(m[1], "") if m else exact
+            if edition and row_edition and vkey(edition) != vkey(row_edition):
+                continue
+            bounds = [row.start_incl, row.start_excl, row.end_incl, row.end_excl]
+            exact_build = BUILD.fullmatch(exact)
+            has_bounds = any(bounds) and all(not b or BUILD.fullmatch(b) for b in bounds)
+            if build and (exact_build or has_bounds):
+                def normalized(m):
+                    return f"10.0.{m[1]}.{m[2]}"
+                if in_range(build, normalized(exact_build) if exact_build else "*",
+                            *(normalized(BUILD.fullmatch(b)) if b and has_bounds else "" for b in bounds)):
+                    matched.add(row.cve_id)
+            else:
+                matched.add(row.cve_id)
+                unresolved.add(row.cve_id)
+        return frozenset(matched), frozenset(unresolved)
+
     def affecting(self, product, version):
+        if product == "windows_server":
+            edition, build = windows_level("", version, "")
+            return self.windows_affecting(edition or ("" if build else version), build)[0]
         key = (product, vkey(version))
         if key not in self.cache:
             self.cache[key] = frozenset(

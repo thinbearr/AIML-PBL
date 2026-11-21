@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import pandas as pd
 
-from versions import extract_version
+from versions import KB, extract_version, windows_level
 
 ALIASES = {
     "windows server": "windows_server", "win server": "windows_server", "windows 10": "windows_10", "windows 11": "windows_10",
@@ -45,6 +45,7 @@ HEADERS = {"host": ("host", "hostname", "asset", "server", "name", "machine", "n
            "exposure": ("exposure", "zone", "tier", "network", "segment", "network_zone"),
            "criticality": ("criticality", "crit", "importance", "priority", "business_criticality", "asset_criticality"),
            "version": ("version", "installed_version", "product_version", "software_version", "ver"),
+           "os_level": ("os_build", "build", "build_number", "kb", "kb_number", "cumulative_update"),
            "cve": ("cve", "cves", "cve_id", "cve_ids", "cve_list", "vulnerability_id", "vuln_id"),
            "effort": ("effort_hours", "effort", "patch_hours", "hours", "work_hours"),
            "downtime": ("downtime_hours", "downtime", "outage_hours", "outage"),
@@ -133,7 +134,7 @@ def parse(text, scored, open_cves, ranges, known):
     df, cols = read_table(text)
     col = lambda key, default="": df[cols[key]].str.strip() if key in cols else pd.Series(default, index=df.index)
     t = pd.DataFrame({"host": col("host"), "raw": col("product"), "version": col("version"), "cve": col("cve"),
-                      "requires_raw": col("requires")})
+                      "requires_raw": col("requires"), "os_level": col("os_level")})
     t["exposure"] = col("exposure").map(norm_exposure) if "exposure" in cols else "internal"
     t["criticality"] = col("criticality").map(norm_crit) if "criticality" in cols else 3
     t["effort"] = hours(col("effort"), "effort_hours")
@@ -170,8 +171,21 @@ def parse(text, scored, open_cves, ranges, known):
         notes.append("The synthetic study dataset has no version data, so installed versions were not used. "
                      "Serve the real dataset for version-aware matching.")
     cve_sets, kinds = [], []
-    for prod, ver in zip(inv["product"], inv.version):
-        if ranges is not None and ver and ranges.has(prod):
+    windows_fallback = []
+    for r in inv.itertuples():
+        prod, ver = r.product, r.version
+        if prod == "windows_server" and ranges is not None and ranges.has(prod) and (ver or r.os_level):
+            edition, build = windows_level(r.raw, ver, r.os_level)
+            # Older Server SKUs can use version labels such as 20H2.
+            if not edition and not build and not r.os_level and ver and not KB.search(ver):
+                edition = ver
+            matches, unresolved = ranges.windows_affecting(edition, build)
+            cve_sets.append(matches & scored_ids)
+            if unresolved or not build:
+                windows_fallback.append({"host": r.host, "edition": edition, "level": r.os_level or ver,
+                                         "build": build, "uncertain_cves": len(unresolved & scored_ids)})
+            kinds.append("versioned")
+        elif ranges is not None and ver and ranges.has(prod):
             cve_sets.append(ranges.affecting(prod, ver) & scored_ids)
             kinds.append("versioned")
         else:
@@ -253,6 +267,7 @@ def parse(text, scored, open_cves, ranges, known):
             "not_affected": clean[["host", "product", "version"]].head(25).fillna("").to_dict("records"),
             "not_affected_total": int(len(clean)),
             "serviced_by_os": serviced[:25], "serviced_by_os_total": len(serviced),
+            "windows_build_fallback": windows_fallback[:25], "windows_build_fallback_total": len(windows_fallback),
             "shared_cves": shared,
             "covered_by_other_patch": absorbed[["host", "product"]].head(25).to_dict("records"),
             "unknown_cves": [{"cve_id": k, "rows": int(v)} for k, v in unknown.head(25).items()],
@@ -261,6 +276,9 @@ def parse(text, scored, open_cves, ranges, known):
                         "downtime_given": int(affected.downtime.notna().sum()),
                         "requires_given": int(affected.requires.notna().sum())},
     }
+    if windows_fallback:
+        notes.append(f"{len(windows_fallback)} Windows Server rows retained possible CVEs by edition because "
+                     "the installed build or usable NVD build bounds were unavailable.")
     if report["matching"]["assumed"]:
         notes.append(f"{report['matching']['assumed']} host/product pairs had no usable version (or no NVD version "
                      "data); every open CVE of that product was assumed present. Add a version column or upload "
