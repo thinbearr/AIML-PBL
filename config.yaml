@@ -26,6 +26,7 @@ real:
   # CySecBERT description vectors (python src/text_embed.py) as extra model features; the planner's base model
   # is then chosen among all models by validation-year PR-AUC.
   text_embeddings: true
+  stress_selection: false       # opt in to scoring 20% missing-product validation folds
 
 model:
   cost_fn: 50                  # cost of a missed exploited CVE (FN)

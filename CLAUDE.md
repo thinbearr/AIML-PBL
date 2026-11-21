@@ -49,6 +49,6 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
   served dataset.
 
 ## Open decisions (ask the team before acting)
-- Planner model: keep XGBoost + EPSS, or add a validation stress test that blanks ~20% of product fields (NVD's 2024
-  backlog) and choose the model that holds up (likely RF + CySecBERT). See README "Open decisions".
+- `python src/validation.py --stress` reports the post-hoc missing-enrichment experiment. Both rules select
+  XGBoost. Keep `real.stress_selection` off until the team adopts the alternate policy.
 - Operational post-2024 rows stay outside the fixed study. Null labels mean the full follow-up window is still open.

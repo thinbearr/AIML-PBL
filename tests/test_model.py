@@ -40,6 +40,16 @@ class PlannerModelTest(unittest.TestCase):
         self.assertEqual(list(pm.matrix(self.X).columns), list(self.X.columns))   # no text columns added
         np.testing.assert_allclose(pm.raw(self.X), clf.predict_proba(scaler.transform(self.X))[:, 1])
 
+    def test_validation_stress_is_reproducible_and_local(self):
+        from validation import stress_matrix
+        x = pd.DataFrame({"product_freq": [.2] * 25, "vendor_freq": [.3] * 25, "bert_0": range(25)})
+        masked = stress_matrix(x, .01, 42)
+        pd.testing.assert_frame_equal(masked, stress_matrix(x, .01, 42))
+        self.assertEqual(int((masked.vendor_freq == 0).sum()), 5)
+        self.assertTrue((masked.loc[masked.vendor_freq == 0, "product_freq"] == .01).all())
+        self.assertEqual(list(x.bert_0), list(masked.bert_0))
+        self.assertTrue((x.vendor_freq == .3).all())
+
     def test_stack_features(self):
         df = pd.DataFrame({"epss_pct": [0.9, 0.2], "epss_known": [1, 0]})
         Z = stack_features([0.5, 0.01], df)

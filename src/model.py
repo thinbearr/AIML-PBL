@@ -247,10 +247,21 @@ def main(name=None):
         MA = XtA if M0 is Xt and Xt is not None else XA
         sc = StandardScaler().fit(MA[trA]) if scaled0 else None
         tf = (lambda A: sc.transform(A)) if scaled0 else (lambda A: A)
-        foldA = clone(est0).fit(tf(MA[trA]), y[trA])
+        foldA = clone(est0)
+        if mc.get("stress_selection") and key.startswith("xgboost"):
+            foldA.set_params(scale_pos_weight=float((y[trA] == 0).sum() / (y[trA] == 1).sum()))
+        foldA.fit(tf(MA[trA]), y[trA])
         rawA = foldA.predict_proba(tf(MA[vaA]))[:, 1]
         metrics[key]["fold_a_pr_auc"] = float(average_precision_score(y[vaA], rawA))
         metrics[key]["selection_score"] = (metrics[key]["fold_a_pr_auc"] + metrics[key]["val_pr_auc"]) / 2
+        if mc.get("stress_selection"):
+            from validation import stress_matrix
+            stress_a = stress_matrix(MA[vaA], fzA.prod_f.get("unknown", 0.), seed + end_b.year)
+            stress_b = stress_matrix(M0[VA], fz.prod_f.get("unknown", 0.), seed + end_b.year + 1)
+            ap_a = average_precision_score(y[vaA], foldA.predict_proba(tf(stress_a))[:, 1])
+            ap_b = average_precision_score(yva, fitted[key].raw(stress_b))
+            metrics[key].update(stressed_a_pr_auc=float(ap_a), stressed_b_pr_auc=float(ap_b))
+            metrics[key]["selection_score"] = float((2 * metrics[key]["selection_score"] + ap_a + ap_b) / 4)
         print(f"[select] {NAMES[key]:28s} {end_a.year + 1} PR-AUC {metrics[key]['fold_a_pr_auc']:.3f}  "
               f"{end_b.year + 1} PR-AUC {metrics[key]['val_pr_auc']:.3f}  mean {metrics[key]['selection_score']:.3f}")
     best = max(candidates, key=lambda k: metrics[k]["selection_score"])
@@ -299,6 +310,8 @@ def main(name=None):
                         "model_names": NAMES, "text_model": text_info,
                         "selection": "planner base model = best mean PR-AUC over two rolling validation years",
                         "selection_years": [int(end_a.year + 1), int(end_b.year + 1)]}
+    if mc.get("stress_selection"):
+        metrics["_meta"]["selection"] = "mean normal and 20% missing-product PR-AUC over two rolling validation years"
     if ds.manifest and ds.manifest.exists():
         metrics["_meta"]["sources"] = json.loads(ds.manifest.read_text(encoding="utf-8"))
 

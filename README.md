@@ -122,9 +122,8 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path: NS
 
 ### Open decisions
 
-1. **Planner model.** Keep XGBoost + EPSS (selected without the test year), or add a validation stress test that
-   blanks ~20% of product fields, as in 2024, and choose the model that holds up. The second is principled, but it was
-   proposed after the 2024 problem was seen and must be disclosed if adopted. Not done yet.
+1. **Planner selection policy.** The opt-in missing-product stress test also selects XGBoost. The team can decide
+   whether to adopt this policy for future model comparisons. The default uses normal rolling validation.
 2. **Live inventory coverage.** Run the incremental refresh below to score post-2024 CVEs. The published study and
    the operational catalogue have separate observation windows.
 3. **Real-data files in Git.** Models and datasets are in Git LFS (GitHub free quota: 10 GiB storage and 10 GiB
@@ -242,6 +241,29 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
   (overconfident) probabilities.
 * **Product:** each CVE is attributed to its most frequent CPE product, except that one of the 40 supported products
   with version ranges wins (CVE-2021-44228 is `log4j`, not one of the Cisco products that bundle it).
+
+### Missing-product stress test
+
+We added this experiment **after observing the 18.8% product-data gap in the 2024 test cohort**. It measures
+sensitivity to missing enrichment. It does not provide an independent test of a rule specified before 2024.
+In each validation year, select 20% of rows without replacement using seed 42 plus the year. Set product frequency
+to the fitted frequency for “unknown” and vendor frequency to zero. Use identical rows for every candidate.
+The selection score averages normal and stressed PR-AUC across 2022 and 2023. For this experiment, each XGBoost
+fold also estimates its positive-class weight strictly from that fold's training labels.
+
+| Candidate | 2022 stressed | 2023 stressed | Four-condition mean |
+|---|---:|---:|---:|
+| XGBoost | 0.340 | 0.308 | **0.342** |
+| XGBoost + CySecBERT | 0.295 | 0.330 | 0.323 |
+| Gradient boosting | 0.263 | 0.220 | 0.261 |
+| Random forest + CySecBERT | 0.150 | 0.184 | 0.176 |
+| Random forest | 0.134 | 0.139 | 0.151 |
+| CySecBERT linear probe | 0.027 | 0.066 | 0.046 |
+| Logistic regression | 0.022 | 0.055 | 0.039 |
+
+The winner, XGBoost, scored **0.187** on 2024 and **0.314** with the EPSS stacker. Random masking did not reproduce
+the full 2024 distribution shift. Run `python src/validation.py --stress` to repeat the diagnostic using the saved
+final fits. Set `real.stress_selection: true` to select by this rule during an explicit rebuild. The default is false.
 
 ### Refreshing the operational catalogue
 

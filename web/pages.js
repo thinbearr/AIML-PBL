@@ -143,6 +143,13 @@ PAGES.model.render = async (v, token) => {
     <div class="card"><h3>The interpretable Decision Tree</h3><p class="sub">Top four levels — readable rules an analyst can challenge.</p><pre style="max-height:360px;overflow:auto;font:15px/1.5 var(--mono);background:var(--surface2);padding:12px;border-radius:1px;margin:0">${esc(m.tree)}</pre></div></div>`;
   BarChart($("#m-pr"), { max: Math.max(...bars("pr_auc").map(b => b.value)) * 1.15, fmt: v => nf(v, 3), rows: bars("pr_auc") });
   BarChart($("#m-rc"), { max: Math.max(...bars("recall@100").map(b => b.value)) * 1.15, fmt: v => pc(v * 100, 1), rows: bars("recall@100") });
+  const stress = m.metrics._meta.stress_experiment;
+  if (stress) {
+    const note = document.createElement("p");
+    note.className = "caption";
+    note.textContent = `The optional 20% missing-product experiment selected ${stress.selected} (validation mean ${nf(stress.folds[stress.selected].validation_mean, 3)}, stacked test PR-AUC ${nf(stress.test_stacked_pr_auc, 3)}). The experiment followed the observed 2024 gap.`;
+    v.appendChild(note);
+  }
   const cal = m.calibration, mx = Math.max(...cal.map(r => r.mean_predicted));
   LineChart($("#m-cal"), { height: 260, xlabel: "Mean predicted probability", ylabel: "Observed rate", xfmt: v => nf(v, 2), yfmt: v => nf(v, 2), xmax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))), ymax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))),
     series: [{ name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [niceMax(mx), niceMax(mx)]] }, { name: pm.name || "Planner", color: "var(--acc)", dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });

@@ -23,6 +23,7 @@ def load_config(name=None):
         cfg["data"]["start"] = cfg["real"]["observable_from"]
         cfg["model"]["epss_feature"] = cfg["real"].get("epss_feature", False)
         cfg["model"]["stack_epss"] = cfg["real"].get("stack_epss", False)
+        cfg["model"]["stress_selection"] = cfg["real"].get("stress_selection", False)
         cfg["model"]["text_embeddings"] = cfg["real"].get("text_embeddings", False)
     return cfg
 
