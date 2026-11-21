@@ -22,13 +22,28 @@ from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_real import PTYPE, canon  # noqa: E402  (keep version ranges only for the supported products)
+
 REAL = ROOT / "data" / "raw" / "real"
+
+
+def load_dotenv(path=ROOT / ".env"):
+    """Read KEY=VALUE lines from the git-ignored .env without overriding variables already set."""
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+load_dotenv()
 UA = {"User-Agent": "academic-project-ingest/1.0 (IS353IA student project)"}
 KEY = os.environ.get("NVD_API_KEY")
 SHARDS, SHARD = int(os.environ.get("SHARDS", "1")), int(os.environ.get("SHARD", "0"))
 SLEEP = 1.5 if KEY else 6.5           # NVD public limit: 5 requests / 30 s without a key
 START, END = date(2019, 1, 1), date(2024, 12, 31)
-EPSS_FIRST, EPSS_LAST = date(2023, 1, 1), date(2025, 1, 1)
+EPSS_FIRST, EPSS_LAST = date(2021, 4, 14), date(2025, 1, 1)   # EPSS was first published on 2021-04-14
 
 
 def log(msg):
@@ -77,14 +92,21 @@ def parse_cve(c):
         if cwe:
             break
     cpes = Counter()
+    affected = set()
 
     def walk(nodes):
         for n in nodes:
             for m in n.get("cpeMatch", []):
                 if m.get("vulnerable"):
                     p = m["criteria"].split(":")
-                    if len(p) > 4:
+                    if len(p) > 5:
                         cpes[(p[2], p[3], p[4])] += 1
+                        prod = canon(p[3], p[4], p[2])
+                        if prod in PTYPE:   # [product, exact version or *, start incl, start excl, end incl,
+                            #                       end excl, raw NVD product (holds Windows editions)]
+                            affected.add((prod, p[5], m.get("versionStartIncluding", ""),
+                                          m.get("versionStartExcluding", ""), m.get("versionEndIncluding", ""),
+                                          m.get("versionEndExcluding", ""), p[4]))
             walk(n.get("nodes", []))
 
     for conf in c.get("configurations", []):
@@ -94,7 +116,8 @@ def parse_cve(c):
             "av": cv["attackVector"], "ac": cv["attackComplexity"], "pr": cv["privilegesRequired"],
             "ui": cv["userInteraction"], "s": cv["scope"], "c": cv["confidentialityImpact"],
             "i": cv["integrityImpact"], "a": cv["availabilityImpact"], "cwe": cwe,
-            "refs": len(c.get("references", [])), "part": part, "vendor": vendor, "product": product}
+            "refs": len(c.get("references", [])), "part": part, "vendor": vendor, "product": product,
+            "affected": sorted(affected)}
 
 
 def nvd_windows():
@@ -144,17 +167,28 @@ def download_kev():
 def download_epss():
     out = REAL / "epss"
     out.mkdir(parents=True, exist_ok=True)
-    d = EPSS_FIRST
+    days = [EPSS_FIRST]
+    d = date(EPSS_FIRST.year + (EPSS_FIRST.month == 12), EPSS_FIRST.month % 12 + 1, 1)
     while d <= EPSS_LAST:
+        days.append(d)
+        d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+    for d in days:
         f = out / f"epss_{d}.csv.gz"
         if not f.exists():
-            raw = fetch(f"https://epss.cyentia.com/epss_scores-{d}.csv.gz")
+            raw = None
+            for host in ("epss.empiricalsecurity.com", "epss.cyentia.com"):   # current host, then the old one
+                try:
+                    raw = fetch(f"https://{host}/epss_scores-{d}.csv.gz", tries=3)
+                except (RuntimeError, urllib.error.HTTPError) as e:
+                    log(f"EPSS {d} from {host}: {e}")
+                    continue
+                if raw:
+                    break
             if raw is None:
-                log(f"EPSS {d}: not available (404)")
+                log(f"EPSS {d}: skipped (unavailable); re-run later to fill the gap")
             else:
                 f.write_bytes(raw)
                 log(f"EPSS snapshot {d}: {len(raw) // 1024} KB")
-        d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
 if __name__ == "__main__":
@@ -163,4 +197,4 @@ if __name__ == "__main__":
     if os.environ.get("SKIP_EPSS") != "1":
         download_epss()
     download_nvd()
-    log("ingest finished")
+    log(f"ingest finished (NVD API key {'used' if KEY else 'not set'})")

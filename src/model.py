@@ -8,9 +8,11 @@ from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassif
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
+from sklearn.base import clone
 from sklearn.metrics import average_precision_score, brier_score_loss
+from sklearn.model_selection import StratifiedKFold
 from sklearn.tree import DecisionTreeClassifier, export_text
-from common import load_config, ensure_dirs, RAW, PROC, RES
+from common import load_config, ensure_dirs, dataset
 
 CAT = ["av", "ac", "pr", "ui", "scope", "c", "i", "a"]
 
@@ -28,6 +30,9 @@ class Featurizer:
 
     def fit(self, df, cfg):
         m = cfg["model"]
+        # EPSS at decision time (real data only): allowed as a feature because it is known when the patch decision
+        # is made. Off for the synthetic study, where EPSS is a noisy copy of the hidden ground truth.
+        self.use_epss = bool(m.get("epss_feature", False))
         self.top_cwe = df["cwe"].value_counts().head(m["top_cwe"]).index.tolist()
         self.vendor_f = df["vendor"].value_counts(normalize=True).to_dict()
         self.prod_f = df["product"].value_counts(normalize=True).to_dict()
@@ -39,6 +44,9 @@ class Featurizer:
         parts = [pd.get_dummies(df[CAT].astype(str), dtype=float).reset_index(drop=True)]
         extra = {"cvss": df["cvss"].to_numpy(), "vendor_freq": df["vendor"].map(self.vendor_f).fillna(0).to_numpy(),
                  "product_freq": df["product"].map(self.prod_f).fillna(0).to_numpy(), "n_refs": df["n_refs"].to_numpy()}
+        if getattr(self, "use_epss", False):
+            extra["epss"] = df["epss"].to_numpy(float)
+            extra["epss_known"] = df["epss_known"].to_numpy(float)
         for w in self.top_cwe:
             extra[f"cwe_{w}"] = (df["cwe"] == w).astype(float).to_numpy()
         T = self.tfidf.transform(df["description"]).toarray()
@@ -49,6 +57,13 @@ class Featurizer:
         if hasattr(self, "cols"):
             X = X.reindex(columns=self.cols, fill_value=0.0)
         return X
+
+
+def stack_features(rf_raw, df):
+    """Inputs of the EPSS stacker: forest log-odds, EPSS percentile at decision time, and whether EPSS was known."""
+    p = np.clip(np.asarray(rf_raw, float), 1e-4, 1 - 1e-4)
+    known = df["epss_known"].to_numpy(float)
+    return np.column_stack([np.log(p / (1 - p)), df["epss_pct"].to_numpy(float) * known, known])
 
 
 def recall_at_k(y, score, k=100):
@@ -66,96 +81,246 @@ def expected_cost(y, p, t, c_fn, c_fp):
     return float(c_fn * ((p < t) & (y == 1)).sum() + c_fp * ((p >= t) & (y == 0)).sum())
 
 
-def main():
-    ensure_dirs()
-    cfg = load_config()
+TEXT_PCS = 64      # CySecBERT 768-d description vectors are reduced to this many principal components
+NAMES = {"logreg": "Logistic regression", "decision_tree": "Decision tree", "random_forest": "Random Forest",
+         "gradient_boosting": "Gradient boosting", "xgboost": "XGBoost",
+         "rf_bert": "Random Forest + CySecBERT", "xgboost_bert": "XGBoost + CySecBERT",
+         "bert_logreg": "CySecBERT linear probe"}
+
+
+class PlannerModel:
+    """The classifier behind the planner's probability, with the text pipeline it needs.
+
+    matrix(X_base, emb) appends the CySecBERT principal components when the model uses text; raw(X) returns the
+    classifier's score. Calibration (isotonic) or the EPSS stacker is applied on top of raw()."""
+
+    def __init__(self, key, clf, pca=None, scaler=None):
+        self.key, self.clf, self.pca, self.scaler = key, clf, pca, scaler
+
+    @property
+    def uses_text(self):
+        return self.pca is not None
+
+    @property
+    def name(self):
+        return NAMES.get(self.key, self.key)
+
+    def matrix(self, X_base, emb=None):
+        X_base = X_base.reset_index(drop=True)
+        if self.pca is None:
+            return X_base
+        Z = self.pca.transform(np.asarray(emb, np.float32))
+        return pd.concat([X_base, pd.DataFrame(Z, columns=[f"bert_{k}" for k in range(Z.shape[1])])], axis=1)
+
+    def raw(self, X):
+        if self.scaler is not None:
+            X = self.scaler.transform(X)
+        return self.clf.predict_proba(X)[:, 1]
+
+
+def load_embeddings(ds, cve_ids):
+    """CySecBERT description vectors (src/text_embed.py) in the order of cve_ids, or None if not computed."""
+    f, fid = ds.proc / "desc_embeddings.npy", ds.proc / "desc_embedding_ids.npy"
+    if not f.exists():
+        return None
+    emb, ids = np.load(f, mmap_mode="r"), np.load(fid)
+    pos = pd.Series(np.arange(len(ids)), index=ids)
+    missing = ~pd.Index(cve_ids).isin(pos.index)
+    if missing.any():
+        raise SystemExit(f"{int(missing.sum())} CVEs have no description embedding. Re-run python src/text_embed.py")
+    return np.asarray(emb[pos.loc[list(cve_ids)].to_numpy()], np.float32)
+
+
+def main(name=None):
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import StandardScaler
+    ds = dataset(name)
+    ensure_dirs(ds)
+    PROC, RES = ds.proc, ds.res
+    cfg = load_config(ds.name)
     seed = cfg["seed"]
     mc = cfg["model"]
-    df = pd.read_parquet(RAW / "cves_synthetic.parquet")
+    df = pd.read_parquet(ds.raw)
     tr, va, te = split_masks(df, cfg)
+    TR, VA, TE = tr.to_numpy(), va.to_numpy(), te.to_numpy()
     fz = Featurizer().fit(df[tr], cfg)
     X = fz.transform(df)
     y = df["label"].to_numpy()
-    Xtr, Xva, Xte = X[tr.to_numpy()], X[va.to_numpy()], X[te.to_numpy()]
-    ytr, yva, yte = y[tr], y[va], y[te]
+    ytr, yva, yte = y[TR], y[VA], y[TE]
+    pos_weight = float((ytr == 0).sum() / max((ytr == 1).sum(), 1))
 
-    models = {
-        "logreg": LogisticRegression(max_iter=2000, class_weight="balanced", C=0.5),
-        "decision_tree": DecisionTreeClassifier(max_depth=mc["dt_depth"], min_samples_leaf=20,
-                                                class_weight="balanced", random_state=seed),
-        "random_forest": RandomForestClassifier(n_estimators=mc["rf_trees"], min_samples_leaf=mc["rf_min_leaf"],
-                                                class_weight="balanced_subsample", n_jobs=-1, random_state=seed),
-        "gradient_boosting": HistGradientBoostingClassifier(max_depth=4, learning_rate=0.06, max_iter=200,
-                                                            class_weight="balanced", random_state=seed),
+    # Optional deep-learning text features: CySecBERT description vectors -> PCA fitted on the training years.
+    emb = load_embeddings(ds, df["cve_id"]) if mc.get("text_embeddings") else None
+    text_info, pca = None, None
+    if emb is not None:
+        pca = PCA(n_components=TEXT_PCS, random_state=seed).fit(emb[TR])
+        Xt = PlannerModel("text", None, pca).matrix(X, emb)
+        text_info = {"encoder": "markusbayer/CySecBERT", "parameters": "109.5M", "pooling": "mean of last hidden states",
+                     "max_tokens": 128, "dimensions": int(emb.shape[1]), "pca_components": TEXT_PCS,
+                     "pca_variance_explained": round(float(pca.explained_variance_ratio_.sum()), 4)}
+    else:
+        Xt = None
+
+    def xgb():
+        from xgboost import XGBClassifier
+        return XGBClassifier(n_estimators=500, max_depth=5, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8,
+                             min_child_weight=2, scale_pos_weight=pos_weight, eval_metric="aucpr",
+                             tree_method="hist", n_jobs=-1, random_state=seed)
+
+    def forest():
+        return RandomForestClassifier(n_estimators=mc["rf_trees"], min_samples_leaf=mc["rf_min_leaf"],
+                                      class_weight="balanced_subsample", n_jobs=-1, random_state=seed)
+
+    # name -> (estimator, feature matrix, standardise first)
+    specs = {
+        "logreg": (LogisticRegression(max_iter=2000, class_weight="balanced", C=0.5), X, True),
+        "decision_tree": (DecisionTreeClassifier(max_depth=mc["dt_depth"], min_samples_leaf=20,
+                                                 class_weight="balanced", random_state=seed), X, False),
+        "random_forest": (forest(), X, False),
+        "gradient_boosting": (HistGradientBoostingClassifier(max_depth=4, learning_rate=0.06, max_iter=200,
+                                                             class_weight="balanced", random_state=seed), X, False),
+        "xgboost": (xgb(), X, False),
     }
-    metrics, calibrators, probs = {}, {}, {}
-    Xs = X.copy()
-    mu, sd = Xtr.mean(), Xtr.std().replace(0, 1)
-    for name, mdl in models.items():
-        if name == "logreg":
-            mdl.fit((Xtr - mu) / sd, ytr)
-            raw = mdl.predict_proba((Xs - mu) / sd)[:, 1]
-        else:
-            mdl.fit(Xtr, ytr)
-            raw = mdl.predict_proba(Xs)[:, 1]
-        iso = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1).fit(raw[va.to_numpy()], yva)
-        cal = np.clip(iso.predict(raw), 1e-5, 1)
-        thr = best_threshold(yva, cal[va.to_numpy()], mc["cost_fn"], mc["cost_fp"])
-        pte, pte_raw = cal[te.to_numpy()], raw[te.to_numpy()]
-        metrics[name] = {
-            "pr_auc": float(average_precision_score(yte, pte_raw)),
-            "recall@100": recall_at_k(yte, pte_raw, 100),
-            "brier_raw": float(brier_score_loss(yte, np.clip(pte_raw, 0, 1))),
-            "brier_calibrated": float(brier_score_loss(yte, pte)),
-            "threshold": thr,
-            "expected_cost": expected_cost(yte, pte, thr, mc["cost_fn"], mc["cost_fp"]),
-        }
-        calibrators[name], probs[name] = iso, cal
+    if Xt is not None:
+        specs.update({"rf_bert": (forest(), Xt, False), "xgboost_bert": (xgb(), Xt, False),
+                      "bert_logreg": (LogisticRegression(max_iter=3000, class_weight="balanced", C=0.05), Xt, True)})
 
-    for name, s in {"cvss_baseline": df["cvss"].to_numpy()[te.to_numpy()],
-                    "epss_baseline": df["epss"].to_numpy()[te.to_numpy()]}.items():
-        metrics[name] = {"pr_auc": float(average_precision_score(yte, s)), "recall@100": recall_at_k(yte, s, 100)}
+    metrics, calibrators, probs, raws, fitted = {}, {}, {}, {}, {}
+    for key, (est, M, scaled) in specs.items():
+        scaler = StandardScaler().fit(M[TR]) if scaled else None
+        Mx = scaler.transform(M) if scaled else M
+        est.fit(Mx[TR], ytr)
+        raw = est.predict_proba(Mx)[:, 1]
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1).fit(raw[VA], yva)
+        cal = np.clip(iso.predict(raw), 1e-5, 1)
+        thr = best_threshold(yva, cal[VA], mc["cost_fn"], mc["cost_fp"])
+        metrics[key] = {
+            "pr_auc": float(average_precision_score(yte, raw[TE])), "recall@100": recall_at_k(yte, raw[TE], 100),
+            "val_pr_auc": float(average_precision_score(yva, raw[VA])),
+            "brier_raw": float(brier_score_loss(yte, np.clip(raw[TE], 0, 1))),
+            "brier_calibrated": float(brier_score_loss(yte, cal[TE])), "threshold": thr,
+            "expected_cost": expected_cost(yte, cal[TE], thr, mc["cost_fn"], mc["cost_fp"]),
+            "features": int(M.shape[1]), "uses_text": M is Xt}
+        calibrators[key], probs[key], raws[key] = iso, cal, raw
+        fitted[key] = PlannerModel(key, est, pca if M is Xt else None, scaler)
+        print(f"[model] {NAMES[key]:28s} val PR-AUC {metrics[key]['val_pr_auc']:.3f}  test PR-AUC {metrics[key]['pr_auc']:.3f}")
+
+    # Planner model: rolling temporal validation. Besides the validation year (fold B: train <= train_end, score
+    # the validation year), each candidate is refitted from scratch on the years before train_end (fold A:
+    # featurizer, text PCA and model fitted on <= train_end - 1 year, scored on the final training year).
+    # The choice is the best mean PR-AUC over both folds; the test year plays no part in it. A single validation
+    # year let XGBoost win on 2023 and then fall back on 2024 (first real-data run), so one year is not enough.
+    candidates = [k for k in specs if k != "decision_tree"]
+    end_b = pd.Timestamp(cfg["data"]["train_end"])
+    end_a = end_b - pd.DateOffset(years=1)
+    trA = (df["published"] <= end_a).to_numpy()
+    vaA = ((df["published"] > end_a) & (df["published"] <= end_b)).to_numpy()
+    fzA = Featurizer().fit(df[trA], cfg)
+    XA = fzA.transform(df)
+    XtA = None
+    if emb is not None:
+        pcaA = PCA(n_components=TEXT_PCS, random_state=seed).fit(emb[trA])
+        XtA = PlannerModel("text", None, pcaA).matrix(XA, emb)
+    for key in candidates:
+        est0, M0, scaled0 = specs[key]
+        MA = XtA if M0 is Xt and Xt is not None else XA
+        sc = StandardScaler().fit(MA[trA]) if scaled0 else None
+        tf = (lambda A: sc.transform(A)) if scaled0 else (lambda A: A)
+        foldA = clone(est0).fit(tf(MA[trA]), y[trA])
+        rawA = foldA.predict_proba(tf(MA[vaA]))[:, 1]
+        metrics[key]["fold_a_pr_auc"] = float(average_precision_score(y[vaA], rawA))
+        metrics[key]["selection_score"] = (metrics[key]["fold_a_pr_auc"] + metrics[key]["val_pr_auc"]) / 2
+        print(f"[select] {NAMES[key]:28s} {end_a.year + 1} PR-AUC {metrics[key]['fold_a_pr_auc']:.3f}  "
+              f"{end_b.year + 1} PR-AUC {metrics[key]['val_pr_auc']:.3f}  mean {metrics[key]['selection_score']:.3f}")
+    best = max(candidates, key=lambda k: metrics[k]["selection_score"])
+    planner = fitted[best]
+    est, M, scaled = specs[best]
+
+    # Training-period CVEs get out-of-fold scores. In-sample scores are overconfident, and uploaded inventories with
+    # old software versions attach training-period CVEs. Test-period scores are unchanged.
+    tr_idx = np.flatnonzero(TR)
+    raw_oof = np.zeros(len(tr_idx))
+    for fit_idx, pred_idx in StratifiedKFold(5, shuffle=True, random_state=seed).split(tr_idx, ytr):
+        fit_rows, pred_rows = M.iloc[tr_idx[fit_idx]], M.iloc[tr_idx[pred_idx]]   # .iloc: rows, not columns
+        sc = StandardScaler().fit(fit_rows) if scaled else None
+        tf = (lambda A: sc.transform(A)) if scaled else (lambda A: A)
+        fold = clone(est).fit(tf(fit_rows), ytr[fit_idx])
+        raw_oof[pred_idx] = fold.predict_proba(tf(pred_rows))[:, 1]
+    planner_raw = raws[best].copy()
+    planner_raw[TR] = raw_oof
+
+    # Real data: stack the planner model with EPSS at decision time (3-parameter logistic model fitted on the
+    # validation year; the test year stays untouched).
+    stacker = None
+    if mc.get("stack_epss"):
+        Z = stack_features(planner_raw, df)
+        stacker = LogisticRegression(C=1.0, max_iter=1000).fit(Z[VA], yva)
+        p_plan = stacker.predict_proba(Z)[:, 1]
+    else:
+        p_plan = np.clip(calibrators[best].predict(planner_raw), 1e-5, 1)
+    thr = best_threshold(yva, p_plan[VA], mc["cost_fn"], mc["cost_fp"])
+    metrics["planner"] = {
+        "pr_auc": float(average_precision_score(yte, p_plan[TE])), "recall@100": recall_at_k(yte, p_plan[TE], 100),
+        "val_pr_auc": float(average_precision_score(yva, p_plan[VA])),
+        "brier_calibrated": float(brier_score_loss(yte, p_plan[TE])), "threshold": thr,
+        "expected_cost": expected_cost(yte, p_plan[TE], thr, mc["cost_fn"], mc["cost_fp"]),
+        "base_model": best, "name": planner.name + (" + EPSS" if stacker else ""), "stacked_with_epss": bool(stacker),
+        "train_scores": "5-fold out-of-fold"}
+    if stacker is not None:
+        metrics["planner"]["coefficients"] = dict(zip(["model_logit", "epss_percentile", "epss_known"],
+                                                      np.round(stacker.coef_[0], 4).tolist()))
+
+    for key, s in {"cvss_baseline": df["cvss"].to_numpy()[TE], "epss_baseline": df["epss"].to_numpy()[TE]}.items():
+        metrics[key] = {"pr_auc": float(average_precision_score(yte, s)), "recall@100": recall_at_k(yte, s, 100)}
     metrics["_meta"] = {"n_train": int(tr.sum()), "n_val": int(va.sum()), "n_test": int(te.sum()),
                         "test_positives": int(yte.sum()), "cost_ratio_fn_fp": f"{mc['cost_fn']}:{mc['cost_fp']}",
-                        "data": "SYNTHETIC (prototype)"}
+                        "data": ds.label, "dataset": ds.name, "planner_model": metrics["planner"]["name"],
+                        "model_names": NAMES, "text_model": text_info,
+                        "selection": "planner base model = best mean PR-AUC over two rolling validation years",
+                        "selection_years": [int(end_a.year + 1), int(end_b.year + 1)]}
+    if ds.manifest and ds.manifest.exists():
+        metrics["_meta"]["sources"] = json.loads(ds.manifest.read_text(encoding="utf-8"))
 
     # cost-ratio sensitivity (synopsis 5.3.1): threshold + expected cost for several FN:FP ratios
     sens = []
     for r in (10, 25, 50, 100, 200):
-        t = best_threshold(yva, probs["random_forest"][va.to_numpy()], r, 1)
-        sens.append({"fn_fp_ratio": r, "threshold": t,
-                     "test_expected_cost": expected_cost(yte, probs["random_forest"][te.to_numpy()], t, r, 1),
-                     "test_flagged": int((probs["random_forest"][te.to_numpy()] >= t).sum())})
+        t = best_threshold(yva, p_plan[VA], r, 1)
+        sens.append({"fn_fp_ratio": r, "threshold": t, "test_expected_cost": expected_cost(yte, p_plan[TE], t, r, 1),
+                     "test_flagged": int((p_plan[TE] >= t).sum())})
     pd.DataFrame(sens).to_csv(RES / "cost_sensitivity.csv", index=False)
 
     scored = df[["cve_id", "published", "product", "vendor", "ptype", "cvss", "epss", "label",
                  "kev_date", "cwe", "description", "c", "i", "a", "av"]].copy()
-    scored["p_exploit"] = probs["random_forest"]
+    scored["p_exploit"] = p_plan
     scored["p_decision_tree"] = probs["decision_tree"]
     scored["p_logreg"] = probs["logreg"]
     scored["p_gboost"] = probs["gradient_boosting"]
     scored["split"] = np.where(tr, "train", np.where(va, "val", "test"))
     scored.to_parquet(PROC / "scored_cves.parquet", index=False)
 
-    rf = models["random_forest"]
-    imp = pd.DataFrame({"feature": X.columns, "importance": rf.feature_importances_}).sort_values(
+    rf = specs["random_forest"][0]
+    imp_model = planner.clf if hasattr(planner.clf, "feature_importances_") else rf
+    imp_cols = list(M.columns) if imp_model is planner.clf else list(X.columns)
+    imp = pd.DataFrame({"feature": imp_cols, "importance": imp_model.feature_importances_}).sort_values(
         "importance", ascending=False)
     imp.head(25).to_csv(RES / "feature_importance.csv", index=False)
     with open(RES / "decision_tree.txt", "w", encoding="utf-8") as f:
-        f.write(export_text(models["decision_tree"], feature_names=list(X.columns), max_depth=4))
-    # reliability curve of calibrated RF on test (10 quantile bins)
-    pt = probs["random_forest"][te.to_numpy()]
+        f.write(export_text(specs["decision_tree"][0], feature_names=list(X.columns), max_depth=4))
+    # reliability curve of the planner probabilities on test (10 quantile bins)
+    pt = p_plan[TE]
     bins = pd.qcut(pt, 10, duplicates="drop")
     rel = pd.DataFrame({"p": pt, "y": yte}).groupby(bins, observed=True).mean().reset_index(drop=True)
     rel.columns = ["mean_predicted", "observed_rate"]
     rel.to_csv(RES / "calibration_curve.csv", index=False)
     json.dump(metrics, open(RES / "model_metrics.json", "w"), indent=2)
-    joblib.dump({"featurizer": fz, "rf": rf, "dt": models["decision_tree"], "iso": calibrators["random_forest"]},
+    joblib.dump({"featurizer": fz, "rf": rf, "dt": specs["decision_tree"][0], "iso": calibrators[best],
+                 "planner": planner, "stack": stacker, "models": fitted},
                 PROC / "model.joblib")
 
-    print("[model] test-period metrics (SYNTHETIC data)")
+    print(f"[model] planner = {metrics['planner']['name']} (chosen by rolling temporal validation)")
+    print(f"[model] test-period metrics ({ds.label})")
     print(pd.DataFrame({k: v for k, v in metrics.items() if k != "_meta"}).T[
-        ["pr_auc", "recall@100", "brier_raw", "brier_calibrated", "expected_cost"]].round(4).to_string())
+        ["pr_auc", "recall@100", "brier_calibrated"]].astype(float).round(4).to_string())
 
 
 if __name__ == "__main__":

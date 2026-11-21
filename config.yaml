@@ -11,9 +11,26 @@ data:
   train_end: "2021-12-31"
   val_end: "2022-12-31"        # test = everything after val_end
 
+# Real-data overrides (python run_pipeline.py --dataset real). CISA KEV launched on 2021-11-03, so a CVE can only
+# get label 1 if its 365-day window overlaps the catalog: earlier CVEs are dropped, not counted as unexploited.
+# EPSS history starts 2023-01-01, so validation (2023) and test (2024) both have an EPSS baseline.
+real:
+  observable_from: "2020-11-03"
+  train_end: "2022-12-31"
+  val_end: "2023-12-31"
+  # EPSS at decision time (<= 31 days after publication) is combined with the forest by a logistic stacker fitted
+  # on the validation year. As a raw forest feature it helped little: EPSS v1/v2 (training years) and v3 (test year)
+  # use different scales, and one column among ~170 is diluted. The forest itself stays EPSS-free.
+  epss_feature: false
+  stack_epss: true
+  # CySecBERT description vectors (python src/text_embed.py) as extra model features; the planner's base model
+  # is then chosen among all models by validation-year PR-AUC.
+  text_embeddings: true
+
 model:
   cost_fn: 50                  # cost of a missed exploited CVE (FN)
   cost_fp: 1                   # cost of a false alarm (FP)
+  epss_feature: false          # synthetic EPSS is a noisy copy of the hidden truth, so it stays a baseline only
   tfidf_terms: 100
   top_cwe: 20
   rf_trees: 200

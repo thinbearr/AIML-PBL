@@ -14,9 +14,12 @@ def build_ext(patches, hosts, gamma):
     fraction of its upstream gateway's risk that is still unpatched. Patching a gateway therefore also
     lowers the risk counted on the hosts behind it - a product of decisions, hence non-linear."""
     hidx = {h: i for i, h in enumerate(hosts["host"])}
-    A = np.zeros((len(patches), len(hosts)))
-    A[np.arange(len(patches)), patches["host"].map(hidx).to_numpy()] = patches["benefit"].to_numpy()
-    return {"A": A, "init": A.sum(0), "parent": hosts["parent"].to_numpy(int), "gamma": float(gamma)}
+    # Each patch belongs to one host. Store one entry per patch even for large uploads.
+    A = sparse.csr_matrix((patches["benefit"].to_numpy(float),
+                           (np.arange(len(patches)), patches["host"].map(hidx).to_numpy())),
+                          shape=(len(patches), len(hosts)))
+    return {"A": A, "init": np.asarray(A.sum(axis=0)).ravel(),
+            "parent": hosts["parent"].to_numpy(int), "gamma": float(gamma)}
 
 
 def ext_risk(X, ext):
@@ -110,7 +113,9 @@ def _repair(X, req):
 def _objectives(X, pb):
     ben = (pb.ext_base - ext_risk(X, pb.ext)) if pb.ext is not None else X @ pb.benefit
     cost, dt = X @ pb.cost, X @ pb.dt
-    cv = np.maximum(0, cost - pb.budget) / pb.budget + np.maximum(0, dt - pb.dt_limit) / pb.dt_limit
+    # Zero is a valid constraint, including inventories made entirely of browser patches.
+    cv = (np.maximum(0, cost - pb.budget) / (pb.budget or 1.0)
+          + np.maximum(0, dt - pb.dt_limit) / (pb.dt_limit or 1.0))
     return np.column_stack([-ben, cost]), cv
 
 

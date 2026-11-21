@@ -1,20 +1,38 @@
 """Stage 4a: network simulator, risk and cost model (synopsis Sec. 5.3.2).
 
-risk(CVE, host)  = p_exploit x impact(C,I,A) x criticality x exposure_weight
-patch benefit    = sum of risk of all CVEs removed by the patch
+risk(CVE, host)  = p_exploit x impact(C,I,A) x criticality x exposure_weight       (shown per CVE)
+patch benefit    = criticality x exposure_weight x (1 - prod(1 - p_exploit x impact)) over the patch's CVEs,
+                   i.e. the chance that at least one of them is exploited with impact. A sum would let a cumulative
+                   update closing 1,800 low-probability CVEs outrank a patch for one CVE that is being exploited.
 patch cost       = base effort hours (by software type) + downtime penalty x criticality
 A patch = update product P on host H; it fixes all CVEs of P present on H.
 """
 import numpy as np
 import pandas as pd
-from common import load_config, ensure_dirs, PROC
+from common import load_config, ensure_dirs, dataset
 
 IMPACT = {"H": 0.56, "L": 0.22, "N": 0.0}
 
 
-def load_scored():
-    df = pd.read_parquet(PROC / "scored_cves.parquet")
-    return df[df["split"] == "test"].reset_index(drop=True)  # the "open" CVEs at the backtest cutoff
+def patch_risk(sub, crit, ew):
+    """(per-CVE risk, patch benefit, patch benefit using EPSS instead of the model) for one host's CVEs of a product."""
+    impact = (sum(sub[c].map(IMPACT) for c in ("c", "i", "a")) / 1.68).to_numpy()
+    scale = crit * ew
+
+    def union(prob):
+        q = np.clip(prob * impact, 0.0, 1.0 - 1e-12)
+        return float(scale * -np.expm1(np.log1p(-q).sum()))
+
+    p = sub["p_exploit"].to_numpy(float)
+    return p * impact * scale, union(p), union(sub["epss"].to_numpy(float))
+
+
+def load_scored(name=None):
+    """The "open" CVEs at the backtest cutoff, limited to the enterprise products the simulator models."""
+    from data_synth import PRODUCTS
+    df = pd.read_parquet(dataset(name).proc / "scored_cves.parquet")
+    keep = (df["split"] == "test") & df["product"].isin([p[0] for p in PRODUCTS])
+    return df[keep].reset_index(drop=True)
 
 
 def build_inventory(cves, cfg, seed, n_hosts=None):
@@ -57,8 +75,7 @@ def build_inventory(cves, cfg, seed, n_hosts=None):
             if sub.empty:
                 continue
             ew = nc["exposure_weight"][h.exposure]
-            impact = sum(sub[c].map(IMPACT) for c in ("c", "i", "a")) / 1.68
-            risk = sub["p_exploit"].to_numpy() * impact.to_numpy() * h.criticality * ew
+            risk, benefit, benefit_epss = patch_risk(sub, h.criticality, ew)
             t = ptype[prod]
             cost = nc["base_effort_hours"][t] + nc["downtime_penalty"] * nc["downtime_hours"][t] * h.criticality
             requires = -1
@@ -67,7 +84,7 @@ def build_inventory(cves, cfg, seed, n_hosts=None):
             elif os_pid is not None and rng.random() < nc["dependency_prob"]:
                 requires = os_pid
             rows.append({"patch_id": pid, "host": h.host, "product": prod, "ptype": t,
-                         "benefit": float(risk.sum()), "cost": float(cost),
+                         "benefit": benefit, "benefit_epss": benefit_epss, "cost": float(cost),
                          "downtime": float(nc["downtime_hours"][t]), "requires": requires,
                          "exposure": h.exposure, "criticality": int(h.criticality), "n_cves": len(sub)})
             links.append(pd.DataFrame({"patch_id": pid, "cve_id": sub["cve_id"].to_numpy(), "risk": risk,
@@ -81,58 +98,68 @@ def build_inventory(cves, cfg, seed, n_hosts=None):
     return hosts, patches, patch_cves
 
 
-def build_from_table(cves, cfg, table, seed):
-    """Build an inventory from an uploaded table [host, exposure, criticality, product] (product already canonical).
-    Every open (test-period) CVE of a product is assumed present on each host that runs it."""
+def build_from_items(cves, cfg, items, seed):
+    """Build an inventory from uploaded rows. `items` has one row per (host, product) with columns
+    host, exposure, criticality, product, cve_ids (the CVEs present on that host, already resolved by version
+    or scanner findings), and optional effort, downtime (hours; NaN = use the config estimate) and requires
+    (a product on the same host that must be patched first; None = no prerequisite).
+    Rows with no CVEs produce no patch. Returns (hosts, patches, patch_cves, dropped_requirements)."""
     nc = cfg["network"]
     rng = np.random.default_rng(seed)
-    first = table.drop_duplicates("host").reset_index(drop=True)
+    first = items.drop_duplicates("host").reset_index(drop=True)
     hosts = pd.DataFrame({"host": first["host"], "exposure": first["exposure"],
                           "criticality": first["criticality"].astype(int)})
     exposure = hosts["exposure"].to_numpy()
     inet, dmz = np.flatnonzero(exposure == "internet"), np.flatnonzero(exposure == "dmz")
-    parent = np.full(len(hosts), -1)
+    parent = np.full(len(hosts), -1)   # illustrative topology, as in the simulator
     for i in range(len(hosts)):
         pool = dmz if exposure[i] == "internal" else inet if exposure[i] == "dmz" else []
         if len(pool):
             parent[i] = int(rng.choice(pool))
     hosts["parent"] = parent
-    by_prod = {pn: g for pn, g in cves.groupby("product")}
     ptype = cves.drop_duplicates("product").set_index("product")["ptype"].to_dict()
-    rows, links, pid = [], [], 0
+    byid = cves.set_index("cve_id")
+    rows, links, dropped = [], [], []
+    live = items[items["cve_ids"].map(len) > 0]
     for h in hosts.itertuples():
-        prods = list(dict.fromkeys(table.loc[table.host == h.host, "product"]))
-        prods.sort(key=lambda p: ptype[p] != "os")  # OS first so dependents can reference it
-        os_pid = None
-        for prod in prods:
-            sub = by_prod[prod]
+        mine = live[live.host == h.host]
+        pid_of = {prod: len(rows) + k for k, prod in enumerate(mine["product"])}   # products are unique per host
+        for it in mine.itertuples():
+            sub = byid.loc[sorted(it.cve_ids)].reset_index()
             ew = nc["exposure_weight"][h.exposure]
-            impact = sum(sub[c].map(IMPACT) for c in ("c", "i", "a")) / 1.68
-            risk = sub["p_exploit"].to_numpy() * impact.to_numpy() * h.criticality * ew
-            t = ptype[prod]
-            cost = nc["base_effort_hours"][t] + nc["downtime_penalty"] * nc["downtime_hours"][t] * h.criticality
+            risk, benefit, benefit_epss = patch_risk(sub, h.criticality, ew)
+            t = ptype.get(it.product, "app")
+            effort = it.effort if pd.notna(it.effort) else nc["base_effort_hours"][t]
+            down = it.downtime if pd.notna(it.downtime) else nc["downtime_hours"][t]
             requires = -1
-            if t == "os":
-                os_pid = pid
-            elif os_pid is not None and rng.random() < nc["dependency_prob"]:
-                requires = os_pid
-            rows.append({"patch_id": pid, "host": h.host, "product": prod, "ptype": t, "benefit": float(risk.sum()),
-                         "cost": float(cost), "downtime": float(nc["downtime_hours"][t]), "requires": requires,
-                         "exposure": h.exposure, "criticality": int(h.criticality), "n_cves": len(sub)})
+            if it.requires:
+                if it.requires in pid_of and it.requires != it.product:
+                    requires = pid_of[it.requires]
+                else:
+                    dropped.append({"host": h.host, "product": it.product, "requires": it.requires})
+            pid = len(rows)
+            rows.append({"patch_id": pid, "host": h.host, "product": it.product, "ptype": t,
+                         "benefit": benefit, "benefit_epss": benefit_epss, "cost": float(effort + nc["downtime_penalty"] * down * h.criticality),
+                         "downtime": float(down), "requires": requires, "exposure": h.exposure,
+                         "criticality": int(h.criticality), "n_cves": len(sub),
+                         "effort_source": "given" if pd.notna(it.effort) else "estimate"})
             links.append(pd.DataFrame({"patch_id": pid, "cve_id": sub["cve_id"].to_numpy(), "risk": risk,
                                        "cvss": sub["cvss"].to_numpy(), "epss": sub["epss"].to_numpy(),
                                        "p_exploit": sub["p_exploit"].to_numpy(), "label": sub["label"].to_numpy()}))
-            pid += 1
+    if not rows:
+        raise ValueError("None of the uploaded software is affected by a CVE in the study dataset.")
     patches = pd.DataFrame(rows)
     patch_cves = pd.concat(links, ignore_index=True)
     agg = patch_cves.groupby("patch_id").agg(max_cvss=("cvss", "max"), sum_epss=("epss", "sum"))
-    return hosts, patches.join(agg, on="patch_id"), patch_cves
+    return hosts, patches.join(agg, on="patch_id"), patch_cves, dropped
 
 
-def main():
-    ensure_dirs()
-    cfg = load_config()
-    hosts, patches, links = build_inventory(load_scored(), cfg, cfg["seed"])
+def main(name=None):
+    ds = dataset(name)
+    ensure_dirs(ds)
+    PROC = ds.proc
+    cfg = load_config(ds.name)
+    hosts, patches, links = build_inventory(load_scored(ds.name), cfg, cfg["seed"])
     hosts = hosts.merge(patches.groupby("host")["benefit"].sum().rename("host_risk"), on="host", how="left").fillna(0)
     hosts.to_csv(PROC / "hosts.csv", index=False)
     patches.to_csv(PROC / "patches.csv", index=False)

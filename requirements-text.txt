@@ -1,0 +1,5 @@
+# Only for src/text_embed.py: CySecBERT description embeddings for the real study (Python 3.12, CPU is enough).
+# The server and training read the cached vectors, so the site runs without these.
+#   pip install -r requirements.txt -r requirements-text.txt
+torch==2.15.0
+transformers==5.24.0
