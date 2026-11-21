@@ -65,22 +65,38 @@ def ptype_of(product, part):
     return "os" if part == "o" else "network" if part == "h" else "app"
 
 
-def main():
-    cfg = load_config("real")
-    rows = []
-    for f in sorted((REAL / "nvd").glob("*.jsonl")):
-        txt = f.read_text(encoding="utf-8").strip()
-        rows += [json.loads(l) for l in txt.split("\n") if l]
-    if not rows:
-        sys.exit("No NVD downloads found. Run python src/ingest_real.py first.")
-    nvd = pd.DataFrame(rows).drop_duplicates("id")
-    nvd_files = sorted((REAL / "nvd").glob("*.jsonl"))
-    print(f"NVD: {len(nvd):,} CVEs with CVSS v3 ({nvd.published.min()} .. {nvd.published.max()})")
+def read_records(live=False):
+    files = sorted((REAL / "nvd").glob("*.jsonl"))
+    if live:
+        files += sorted((REAL / "nvd/changes").glob("*.jsonl"))
+    records = {}
+    for path in files:
+        if live and path.parent.name != "changes" and path.stem <= "2024-12-31":
+            continue
+        if not live and path.stem > "2024-12-31":
+            continue
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                old = records.get(row["id"])
+                if old is None or row.get("modified", "") >= old.get("modified", ""):
+                    records[row["id"]] = row
+    return pd.DataFrame([r for r in records.values() if not r.get("removed")])
 
-    kev_j = json.loads((REAL / "kev.json").read_text(encoding="utf-8"))
-    kev = pd.Series({v["cveID"]: pd.Timestamp(v["dateAdded"]) for v in kev_j["vulnerabilities"]})
-    kev_release = pd.Timestamp(kev_j.get("dateReleased", "today")[:10]) if kev_j.get("dateReleased") else pd.Timestamp.today()
 
+def label_outcomes(df, kev_j, cfg):
+    window = cfg["data"]["label_window_days"]
+    release = pd.Timestamp(kev_j["dateReleased"][:10])
+    df = df.loc[df.published >= pd.Timestamp(cfg["data"]["start"])].copy()
+    dates = {v["cveID"]: pd.Timestamp(v["dateAdded"]) for v in kev_j["vulnerabilities"]}
+    df["kev_date"] = pd.to_datetime(df.cve_id.map(dates))
+    mature = df.published <= release - pd.Timedelta(days=window)
+    df["label"] = ((df.kev_date - df.published).dt.days <= window).astype("Int8").where(mature)
+    df.loc[~mature, "kev_date"] = pd.NaT
+    return df
+
+
+def features(nvd):
     # Attribute each CVE to its most frequent CPE product, except that a supported product with version ranges
     # wins: CVE-2021-44228 lists dozens of Cisco products that bundle Log4j, but the fix is "patch log4j".
     supported = [Counter(a[0] for a in lst).most_common(1)[0][0] if isinstance(lst, list) and lst else None
@@ -97,13 +113,13 @@ def main():
     })
     df["ptype"] = [ptype_of(p, pt) for p, pt in zip(df["product"], nvd.part)]
     df = df.dropna(subset=["av", "ac", "pr", "ui", "scope", "c", "i", "a"])
-    df["kev_date"] = df["cve_id"].map(kev)
-    df["label"] = ((df["kev_date"] - df["published"]).dt.days <= cfg["data"]["label_window_days"]).fillna(False).astype(int)
+    return df
 
+
+def add_epss(df, snaps, live=False):
     # EPSS at decision time: the first snapshot on or after publication, if it is at most 31 days later.
     # Later snapshots would encode exploitation that happened after the decision, so those CVEs get
     # epss_known = 0 (epss = 0). EPSS starts 2021-04-14; snapshots are monthly after that.
-    snaps = sorted(REAL.glob("epss/epss_*.csv.gz"))
     dates = np.array([pd.Timestamp(s.name[5:15]) for s in snaps], dtype="datetime64[ns]")
     df["epss"] = 0.0
     df["epss_pct"] = 0.0      # percentile within the snapshot: stable across EPSS model versions (v1-v3)
@@ -115,6 +131,9 @@ def main():
         gap = np.full(len(df), np.inf)
         gap[ok] = (dates[which[ok]] - pub[ok]) / np.timedelta64(1, "D")
         which = np.where(gap <= 31, which, -1)
+        if live:
+            recent = (dates[-1] - pub) / np.timedelta64(1, "D")
+            which[(recent >= 0) & (recent <= 31)] = len(snaps) - 1
         for k, s in enumerate(snaps):
             m = which == k
             if not m.any():
@@ -125,14 +144,10 @@ def main():
             df.loc[m, "epss"] = hit.fillna(0.0).to_numpy()
             df.loc[m, "epss_pct"] = df.loc[m, "cve_id"].map(pct).fillna(0.0).to_numpy()
             df.loc[m, "epss_known"] = hit.notna().astype(int).to_numpy()
-    # censoring: need a full 12 months between publication and the KEV snapshot date
-    df = df[df["published"] <= kev_release - pd.Timedelta(days=365)]
-    df = df[df["published"] >= pd.Timestamp(cfg["data"]["start"])]   # window must overlap the KEV catalog
-    df = df.sort_values("published").reset_index(drop=True)
-    ds = dataset("real")
-    out = ds.raw
-    df.to_parquet(out, index=False)
+    return df
 
+
+def version_ranges(nvd, df):
     # Version ranges, kept only for CVEs that survived the filters above.
     aff = [(cid, *(list(a) + [""])[:7]) for cid, lst in zip(nvd["id"], nvd.get("affected", [[]] * len(nvd)))
            if isinstance(lst, list) for a in lst]
@@ -144,6 +159,26 @@ def main():
     aff.loc[ed, "version"] = aff.loc[ed, "nvd_product"].str[len("windows_server_"):]
     aff = aff.drop(columns="nvd_product")
     aff = aff[aff.cve_id.isin(df.cve_id)].drop_duplicates().reset_index(drop=True)
+    return aff
+
+
+def main():
+    cfg = load_config("real")
+    nvd = read_records()
+    if nvd.empty:
+        sys.exit("No study NVD downloads. Run python src/ingest_real.py first.")
+    nvd_files = sorted(p for p in (REAL / "nvd").glob("*.jsonl") if p.stem <= "2024-12-31")
+    kev_j = json.loads((REAL / "kev.json").read_text(encoding="utf-8"))
+    kev_release = pd.Timestamp(kev_j["dateReleased"][:10])
+    # A refresh cannot extend the published evaluation or bring daily operational snapshots into it.
+    df = label_outcomes(features(nvd), kev_j, cfg).dropna(subset=["label"])
+    df["label"] = df.label.astype(int)
+    snaps = sorted(p for p in REAL.glob("epss/epss_*.csv.gz") if p.name[5:15] <= "2025-01-01")
+    df = add_epss(df, snaps).sort_values("published").reset_index(drop=True)
+    ds = dataset("real")
+    out = ds.raw
+    df.to_parquet(out, index=False)
+    aff = version_ranges(nvd, df)
     aff.to_parquet(ds.affected, index=False)
     known_cves = df[df["product"].isin(PTYPE)]
     manifest = {
@@ -151,7 +186,7 @@ def main():
                 "downloaded": pd.Timestamp(max(f.stat().st_mtime for f in nvd_files), unit="s").strftime("%Y-%m-%d"),
                 "cves": int(len(df))},
         "kev": {"catalog_version": kev_j.get("catalogVersion"), "released": str(kev_release.date()),
-                "entries": int(len(kev))},
+                "entries": len(kev_j["vulnerabilities"])},
         "epss": {"snapshots": len(snaps), "first": snaps[0].name[5:15] if snaps else None,
                  "last": snaps[-1].name[5:15] if snaps else None, "known_share": round(float(df.epss_known.mean()), 4),
                  "note": "EPSS at decision time = first snapshot on or after publication, at most 31 days later; "

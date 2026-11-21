@@ -13,6 +13,8 @@ Resumable: chunks are cached in data/processed/real/emb_chunks/ and skipped on r
 Usage:  python src/text_embed.py            (uses an NVIDIA GPU when the CUDA build of PyTorch is installed;
                                              CPU works too, ~2 h; set EMBED_LIMIT=2000 for a quick benchmark)
 """
+import hashlib
+import sqlite3
 import os
 import sys
 import time
@@ -50,57 +52,67 @@ def encode(texts, tok, enc, torch, device="cpu"):
     return out
 
 
+def cached_vectors(descriptions, ds):
+    """Store vectors by text content. A corrected description is embedded on its next refresh."""
+    texts = descriptions.fillna("").astype(str).tolist()
+    keys = [hashlib.sha256(t.encode()).digest() for t in texts]
+    needed = dict(zip(keys, texts))
+    folder = ds.proc / "emb_chunks"
+    folder.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(folder / "cysecbert128.sqlite3")
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS vectors (hash BLOB PRIMARY KEY, vector BLOB NOT NULL)")
+        stored = {}
+        for key, vector in conn.execute("SELECT hash, vector FROM vectors"):
+            if key in needed:
+                stored[key] = vector
+        missing = [key for key in needed if key not in stored]
+        if missing:
+            import torch
+            from transformers import AutoModel, AutoTokenizer
+            source = ds.proc / "text_encoder"
+            origin = source if source.exists() else MODEL_ID
+            tok = AutoTokenizer.from_pretrained(origin)
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            enc = AutoModel.from_pretrained(origin).eval().to(device)
+            if not source.exists():
+                enc.save_pretrained(source)
+                tok.save_pretrained(source)
+            for start in range(0, len(missing), CHUNK):
+                chunk = missing[start:start + CHUNK]
+                arr = encode([needed[key] for key in chunk], tok, enc, torch, device)
+                batch = [(key, vector.astype(np.float16).tobytes()) for key, vector in zip(chunk, arr)]
+                with conn:
+                    conn.executemany("INSERT OR IGNORE INTO vectors VALUES (?, ?)", batch)
+                stored.update(batch)
+                log(f"embedded {start + len(chunk)}/{len(missing)} new descriptions on {device}")
+        return np.stack([np.frombuffer(stored[key], np.float16) for key in keys])
+    finally:
+        conn.close()
+
+
 def main():
-    import torch
-    from transformers import AutoModel, AutoTokenizer
-    torch.set_num_threads(os.cpu_count() or 4)
     ds = dataset("real")
     df = pd.read_parquet(ds.raw, columns=["cve_id", "description"])
     limit = int(os.environ.get("EMBED_LIMIT", "0"))
     if limit:
-        df = df.head(limit)
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+        source = ds.proc / "text_encoder"
+        origin = source if source.exists() else MODEL_ID
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        vectors = encode(df.description.head(limit).fillna("").tolist(), AutoTokenizer.from_pretrained(origin),
+                         AutoModel.from_pretrained(origin).eval().to(device), torch, device)
+        log(f"Benchmark encoded {len(vectors)} descriptions on {device}")
+        return
     final, final_ids = ds.proc / "desc_embeddings.npy", ds.proc / "desc_embedding_ids.npy"
-    if not limit and final.exists() and final_ids.exists() and (ds.proc / "text_encoder").exists()             and np.array_equal(np.load(final_ids), df["cve_id"].to_numpy().astype(str)):
-        log(f"description embeddings are up to date ({len(df):,} CVEs); nothing to do")
+    ids = df.cve_id.to_numpy().astype(str)
+    if final.exists() and final_ids.exists() and np.array_equal(np.load(final_ids), ids):
+        log(f"study embeddings available for {len(df):,} CVEs")
         return
-    texts = df["description"].fillna("").astype(str).tolist()
-    chunk_dir = ds.proc / "emb_chunks"
-    chunk_dir.mkdir(parents=True, exist_ok=True)
-
-    log(f"loading {MODEL_ID}")
-    tok = AutoTokenizer.from_pretrained(MODEL_ID)
-    device = "cuda" if torch.cuda.is_available() else "cpu"   # an NVIDIA GPU needs the CUDA build of PyTorch
-    enc = AutoModel.from_pretrained(MODEL_ID).eval().to(device)
-    n_params = sum(p.numel() for p in enc.parameters())
-    where = torch.cuda.get_device_name(0) if device == "cuda" else f"CPU, {torch.get_num_threads()} threads"
-    log(f"encoder ready: {n_params / 1e6:.1f}M parameters on {where}")
-
-    n_chunks = (len(texts) + CHUNK - 1) // CHUNK
-    t0, done = time.time(), 0
-    for c in range(n_chunks):
-        f = chunk_dir / f"chunk_{c:04d}_{CHUNK}.npy"
-        if f.exists() and not limit:
-            continue
-        part = encode(texts[c * CHUNK:(c + 1) * CHUNK], tok, enc, torch, device)
-        if not limit:
-            np.save(f, part.astype(np.float16))
-        done += len(part)
-        rate = done / (time.time() - t0)
-        left = sum(1 for k in range(c + 1, n_chunks) if not (chunk_dir / f"chunk_{k:04d}_{CHUNK}.npy").exists())
-        log(f"chunk {c + 1}/{n_chunks}: {rate:.0f} descriptions/s, ~{left * CHUNK / max(rate, 1e-9) / 60:.0f} min left")
-    if limit:
-        log(f"benchmark only (EMBED_LIMIT={limit}); nothing saved")
-        return
-
-    emb = np.concatenate([np.load(chunk_dir / f"chunk_{c:04d}_{CHUNK}.npy") for c in range(n_chunks)])
-    assert len(emb) == len(df)
-    np.save(final, emb)
-    np.save(final_ids, df["cve_id"].to_numpy().astype(str))
-    out = ds.proc / "text_encoder"
-    enc.save_pretrained(out)
-    tok.save_pretrained(out)
-    size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) / 1e6
-    log(f"saved {emb.shape} embeddings ({emb.nbytes / 1e6:.0f} MB) and the encoder ({size:.0f} MB) to {ds.proc}")
+    vectors = cached_vectors(df.description, ds)
+    np.save(final, vectors)
+    np.save(final_ids, ids)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,6 @@ Sources (official):
   EPSS  https://epss.cyentia.com/epss_scores-YYYY-MM-DD.csv.gz   (FIRST)
 """
 import gzip
-import io
 import json
 import os
 import re
@@ -18,7 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from datetime import date, timedelta
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,10 +40,10 @@ def load_dotenv(path=ROOT / ".env"):
 load_dotenv()
 UA = {"User-Agent": "academic-project-ingest/1.0 (IS353IA student project)"}
 KEY = os.environ.get("NVD_API_KEY")
-SHARDS, SHARD = int(os.environ.get("SHARDS", "1")), int(os.environ.get("SHARD", "0"))
 SLEEP = 1.5 if KEY else 6.5           # NVD public limit: 5 requests / 30 s without a key
-START, END = date(2019, 1, 1), date(2024, 12, 31)
-EPSS_FIRST, EPSS_LAST = date(2021, 4, 14), date(2025, 1, 1)   # EPSS was first published on 2021-04-14
+START = date(2019, 1, 1)
+LEGACY_END = date(2024, 12, 31)  # final (partial) window in pre-refresh caches
+EPSS_FIRST = date(2021, 4, 14)   # EPSS was first published on 2021-04-14
 
 
 def log(msg):
@@ -57,7 +57,7 @@ def fetch(url, headers=None, tries=6, timeout=120):
             with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (403, 429, 503):          # rate limited / busy: back off
+            if e.code in (429, 503) or (e.code == 403 and "nist.gov/" in url):          # rate limited / busy: back off
                 wait = 35 * (k + 1)
                 log(f"  HTTP {e.code}, waiting {wait}s")
                 time.sleep(wait)
@@ -67,6 +67,8 @@ def fetch(url, headers=None, tries=6, timeout=120):
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             log(f"  network error {e!r}, retry {k + 1}")
+            if getattr(e, "reason", None) and getattr(e.reason, "winerror", None) == 10013:
+                raise
             time.sleep(10 * (k + 1))
     raise RuntimeError(f"giving up on {url}")
 
@@ -120,65 +122,140 @@ def parse_cve(c):
             "affected": sorted(affected)}
 
 
-def nvd_windows():
-    d = START
-    while d <= END:
-        e = min(d + timedelta(days=89), END)
-        yield d, e
-        d = e + timedelta(days=1)
+def atomic_write(path, data):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
 
 
-def download_nvd():
+def nvd_windows(start, end):
+    while start <= end:
+        stop = min(start + timedelta(days=89), end)
+        yield start, stop
+        start = stop + timedelta(days=1)
+
+
+def fetch_window(a, b, modified=False):
+    prefix = "lastMod" if modified else "pub"
+    idx, rows = 0, []
+    while True:
+        q = urllib.parse.urlencode({prefix + "StartDate": f"{a}T00:00:00.000",
+                                    prefix + "EndDate": f"{b}T23:59:59.999",
+                                    "resultsPerPage": 2000, "startIndex": idx})
+        raw = fetch("https://services.nvd.nist.gov/rest/json/cves/2.0?" + q, {"apiKey": KEY} if KEY else None)
+        page = json.loads(raw)
+        for v in page["vulnerabilities"]:
+            c = v["cve"]
+            record = parse_cve(c)
+            if record or modified:
+                rows.append({**(record or {"id": c["id"], "removed": True}), "modified": c["lastModified"]})
+        idx += len(page["vulnerabilities"])
+        time.sleep(SLEEP)
+        if idx >= page["totalResults"]:
+            break
+        if not page["vulnerabilities"]:
+            raise RuntimeError("NVD returned an incomplete page")
+    return rows
+
+
+def download_nvd(end=None):
+    end = end or datetime.now(timezone.utc).date()
     out = REAL / "nvd"
     out.mkdir(parents=True, exist_ok=True)
-    wins = list(nvd_windows())
-    for n, (a, b) in enumerate(wins, 1):
+    state = out / "cursor.json"
+    cursor = json.loads(state.read_text()) if state.exists() else {}
+    # Preserve the truncated 2024-11-30 window in existing checkouts.
+    for a, b in nvd_windows(START, min(LEGACY_END, end)):
         f = out / f"{a}.jsonl"
-        if f.exists() or (SHARDS > 1 and n % SHARDS != SHARD):   # SHARDS/SHARD split windows across parallel workers
+        if not f.exists():
+            save_window(f, a, b)
+    if end <= LEGACY_END:
+        return
+    start = date.fromisoformat(cursor.get("published", str(LEGACY_END))) + timedelta(days=1)
+    # On migration the oldest legacy file's download day is a conservative modification watermark.
+    oldest = min(p.stat().st_mtime for p in out.glob("*.jsonl"))
+    since = date.fromisoformat(cursor.get("modified", str(datetime.fromtimestamp(oldest, timezone.utc).date())))
+    for a, b in nvd_windows(start, end):
+        save_window(out / f"{a}.jsonl", a, b)
+        cursor.update(published=str(b), modified=str(since))
+        atomic_write(state, json.dumps(cursor).encode())
+    changes = out / "changes"
+    changes.mkdir(exist_ok=True)
+    for a, b in nvd_windows(since, end):
+        save_window(changes / f"{a}_{b}.jsonl", a, b, modified=True)
+        cursor["modified"] = str(b)  # overlap last UTC day for late arrivals
+        atomic_write(state, json.dumps(cursor).encode())
+
+
+def save_window(path, a, b, modified=False):
+    rows = fetch_window(a, b, modified)
+    atomic_write(path, "\n".join(json.dumps(r) for r in rows).encode())
+    log(f"NVD {path.name}: {len(rows)} records")
+
+
+def download_receipts(end=None):
+    """Archive initial NVD receipt events. Later enrichment may change every predictor."""
+    end = end or datetime.now(timezone.utc).date()
+    out = REAL / "receipts"
+    out.mkdir(exist_ok=True)
+    previous = [date.fromisoformat(p.stem.split("_")[1]) for p in out.glob("*_*.jsonl")]
+    start = max(previous, default=LEGACY_END + timedelta(days=1))
+    for a, b in nvd_windows(start, end):
+        path = out / f"{a}_{b}.jsonl"
+        if path.exists() and b < end:
             continue
-        rows, idx, total = [], 0, None
-        while total is None or idx < total:
-            q = urllib.parse.urlencode({"pubStartDate": f"{a}T00:00:00.000", "pubEndDate": f"{b}T23:59:59.999",
-                                        "resultsPerPage": 2000, "startIndex": idx})
-            raw = fetch("https://services.nvd.nist.gov/rest/json/cves/2.0?" + q, {"apiKey": KEY} if KEY else None)
-            j = json.loads(raw)
-            total = j["totalResults"]
-            for v in j["vulnerabilities"]:
-                r = parse_cve(v["cve"])
-                if r:
-                    rows.append(r)
-            idx += j["resultsPerPage"] if j["resultsPerPage"] else 2000
+        rows, idx = [], 0
+        while True:
+            q = urllib.parse.urlencode({"changeStartDate": f"{a}T00:00:00.000",
+                                        "changeEndDate": f"{b}T23:59:59.999",
+                                        "eventName": "New CVE Received", "startIndex": idx, "resultsPerPage": 5000})
+            url = "https://services.nvd.nist.gov/rest/json/cvehistory/2.0?" + q
+            page = json.loads(fetch(url, {"apiKey": KEY} if KEY else None))
+            for event in page["cveChanges"]:
+                change = event["change"]
+                rows.append({"id": change["cveId"], "created": change["created"],
+                             "fields": [[d["type"], d["newValue"]] for d in change["details"]
+                                        if d.get("newValue") and d["action"] == "Added"]})
+            idx += len(page["cveChanges"])
             time.sleep(SLEEP)
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-        tmp.replace(f)
-        log(f"NVD window {n}/{len(wins)} {a}..{b}: {total} CVEs, {len(rows)} with CVSS v3")
+            if idx >= page["totalResults"]:
+                break
+            if not page["cveChanges"]:
+                raise RuntimeError("Incomplete NVD history page")
+        atomic_write(path, "\n".join(json.dumps(row) for row in rows).encode())
+        log(f"Receipt events {a}..{b}: {len(rows)}")
 
 
 def download_kev():
     f = REAL / "kev.json"
-    if f.exists():
-        log("KEV already present")
+    if f.exists() and time.time() - f.stat().st_mtime < 86400:
+        log("KEV cache is current")
         return
-    f.write_bytes(fetch("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"))
+    raw = fetch("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json")
+    catalog = json.loads(raw)
+    if not catalog["vulnerabilities"] or not catalog["dateReleased"]:
+        raise ValueError("Incomplete KEV catalog")
+    atomic_write(f, raw)
     log("KEV downloaded")
 
 
-def download_epss():
+def download_epss(end=None):
+    end = end or datetime.now(timezone.utc).date()
     out = REAL / "epss"
     out.mkdir(parents=True, exist_ok=True)
     days = [EPSS_FIRST]
     d = date(EPSS_FIRST.year + (EPSS_FIRST.month == 12), EPSS_FIRST.month % 12 + 1, 1)
-    while d <= EPSS_LAST:
+    while d <= end:
         days.append(d)
         d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
-    for d in days:
+    # Daily operational snapshots complement the monthly historical series.
+    for d in sorted(set(days + [end - timedelta(days=1), end])):
         f = out / f"epss_{d}.csv.gz"
         if not f.exists():
             raw = None
             for host in ("epss.empiricalsecurity.com", "epss.cyentia.com"):   # current host, then the old one
                 try:
-                    raw = fetch(f"https://{host}/epss_scores-{d}.csv.gz", tries=3)
+                    raw = fetch(f"https://{host}/epss_scores-{d}.csv.gz", tries=2)
                 except (RuntimeError, urllib.error.HTTPError) as e:
                     log(f"EPSS {d} from {host}: {e}")
                     continue
@@ -187,14 +264,39 @@ def download_epss():
             if raw is None:
                 log(f"EPSS {d}: skipped (unavailable); re-run later to fill the gap")
             else:
-                f.write_bytes(raw)
+                gzip.decompress(raw)  # check CRC before marking the snapshot complete
+                atomic_write(f, raw)
                 log(f"EPSS snapshot {d}: {len(raw) // 1024} KB")
 
 
-if __name__ == "__main__":
+@contextmanager
+def refresh_lock():
+    """An OS lock is released on process exit, including crashes."""
     REAL.mkdir(parents=True, exist_ok=True)
+    with (REAL / "refresh.lock").open("a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Another real-data refresh is running") from exc
+        yield
+
+
+def main():
+    REAL.mkdir(parents=True, exist_ok=True)
+    download_nvd()
+    download_receipts()
     download_kev()
     if os.environ.get("SKIP_EPSS") != "1":
         download_epss()
-    download_nvd()
     log(f"ingest finished (NVD API key {'used' if KEY else 'not set'})")
+
+
+if __name__ == "__main__":
+    with refresh_lock():
+        main()

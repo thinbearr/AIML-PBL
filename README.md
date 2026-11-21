@@ -125,8 +125,8 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path: NS
 1. **Planner model.** Keep XGBoost + EPSS (selected without the test year), or add a validation stress test that
    blanks ~20% of product fields, as in 2024, and choose the model that holds up. The second is principled, but it was
    proposed after the 2024 problem was seen and must be disclosed if adopted. Not done yet.
-2. **CVEs newer than 2024.** The real model only knows CVEs up to 2024. Recommending patches for today's machines
-   needs scoring of newer CVEs and a scheduled data refresh.
+2. **Live inventory coverage.** Run the incremental refresh below to score post-2024 CVEs. The published study and
+   the operational catalogue have separate observation windows.
 3. **Real-data files in Git.** Models and datasets are in Git LFS (GitHub free quota: 10 GiB storage and 10 GiB
    download per month for the repository owner); push retrained models occasionally, not after every experiment.
 
@@ -205,7 +205,7 @@ py -3.12 -m venv .venv
 ```powershell
 # 1. Optional but much faster: free key from https://nvd.nist.gov/developers/request-an-api-key
 #    Put NVD_API_KEY=... in .env (git-ignored) or set it in the environment.
-python src/ingest_real.py                    # NVD 2019-2024, CISA KEV, EPSS 2021-2025 (resumable, ~140 MB)
+python src/ingest_real.py                    # incremental NVD, original receipts, KEV and EPSS through today
 python run_pipeline.py --dataset real        # build -> CySecBERT -> train -> simulate -> backtest
                                              # (CySecBERT: ~12 min on an NVIDIA GPU, ~2 h on CPU; skipped when cached)
 python server.py --dataset real
@@ -242,6 +242,30 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
   (overconfident) probabilities.
 * **Product:** each CVE is attributed to its most frequent CPE product, except that one of the 40 supported products
   with version ranges wins (CVE-2021-44228 is `log4j`, not one of the Cisco products that bundle it).
+
+### Refreshing the operational catalogue
+
+Run `python src/refresh.py` from the checkout using the environment with the text dependencies installed.
+The downloader resumes new publication windows, overlaps its last UTC day for NVD modifications and records
+withdrawals. It rechecks missing EPSS snapshots, downloads current daily snapshots and renews KEV after 24 hours.
+The local CySecBERT encoder embeds new publication descriptions. A content-keyed cache survives interrupted runs.
+The refresh atomically publishes `data/processed/real/live_cves.parquet` with scores, matching ranges and source
+dates. Restart the real server to load it. `--retrain` explicitly rebuilds the fixed study and runs its backtest first.
+
+CVEs published after December 2024 enter inventories and scanner uploads. A full 365 days of follow-up relative to
+the KEV release makes a post-study outcome observable. Younger rows carry a null label and the site displays
+“not yet observable”, even for an early KEV entry. Neither group enters model selection or the 2024 backtest.
+A live prediction uses the description, v3 vector, CWE and reference count in NVD's original receipt. Missing
+receipt fields use unknown categories, empty text, zero references or the training-period median CVSS. Vendor and
+product frequencies use unknown when publication CPEs are unavailable. Current NVD mappings serve inventory matching.
+Live EPSS uses the latest snapshot if it falls within 31 days after publication, otherwise the first eligible historical
+snapshot. Historical study features were extracted from downloaded NVD records and may include retrospective enrichment.
+The reported metrics therefore describe the frozen historical study. Models score the project's CVSS-v3 corpus.
+
+In **Windows Task Scheduler**, create a daily task. Set **Program/script** to the absolute path printed by
+`python -c "import sys; print(sys.executable)"`, **Add arguments** to `src/refresh.py` and **Start in** to the
+checkout directory. Choose “Do not start a new instance” for overlapping runs. The server reads the new snapshot at
+startup. Schedule its normal service restart after successful refresh. Keep retraining a separate, deliberate run.
 
 ### Deep-learning text model: CySecBERT
 
@@ -324,7 +348,7 @@ mix row kinds. The report says how many host/product pairs were matched each way
 |---|---|---|
 | Scanner findings | `host` + `cve` (one or several ids per cell, e.g. a Nessus/Qualys/OpenVAS export) | Exactly those CVEs, grouped into one patch per host and product. Ids not in the study dataset are listed as unknown |
 | Versioned inventory | `host` + `software` + `version` (or a version inside the name, e.g. "OpenSSL 1.1.1k") | CVEs whose NVD CPE version range contains that version. Needs the real dataset; "Windows Server 2019" matches only that edition |
-| Unversioned inventory | `host` + `software` | Every open (test-period) CVE of the product is **assumed** present. Counted separately and flagged in the report |
+| Unversioned inventory | `host` + `software` | Every open (test or post-study) CVE of the product is **assumed** present. Counted separately and flagged in the report |
 
 Optional columns: `exposure` (internet/dmz/internal), `criticality` (1-5 or low…critical), `effort_hours` and
 `downtime_hours` (measured values; blank cells fall back to the per-type estimates in `config.yaml`), and
@@ -394,8 +418,8 @@ local and team mode, HTTPS with a generated certificate, importer and version un
 1. **Evaluation breadth.** Real-data results come from one test year (2024, 149 exploited CVEs) on simulated
    networks. Another test year, and a pilot on a real asset inventory with measured patch hours, would show whether
    the model's edge over EPSS + ILP holds.
-2. **CVEs newer than 2024, and a refresh.** The planner only knows CVEs in the downloaded window. Live use needs
-   scoring of newer CVEs (with today's EPSS) and a scheduled re-download and retrain.
+2. **Operational calibration.** The post-study population has different source completeness. Its scores use the
+   existing fitted model. Calibration on these new records needs a separate prospective evaluation.
 3. **Product coverage.** The simulator and unversioned matching know 40 products (9% of real CVEs). Findings uploads
    accept any NVD product, but effort estimates are per software type unless `effort_hours` is supplied.
 4. **Operations.** There is no self-service password reset or SSO; administrators use `manage.py`. A multi-server
@@ -441,8 +465,7 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
   gradient boosting, interactive demo.
 * **Phase 3:** done — real NVD + KEV + EPSS data and every result re-run; XGBoost; CySecBERT text model (GPU);
   rolling temporal model selection; EPSS stacking; version-aware and scanner-findings import; team mode, HTTPS,
-  backups. Left — SHAP explanations; sensitivity over exposure weights / effort hours; scoring newer CVEs and a data
-  refresh; final report, slides, viva.
+  backups. Left — SHAP explanations; sensitivity over exposure weights / effort hours;  final report, slides, viva.
 
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
 gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanation uses

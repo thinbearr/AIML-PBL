@@ -26,7 +26,7 @@ PAGES.upload.render = async v => {
         <li><b>Software with a version</b> — ${real ? "CVEs whose NVD version range contains that version." : "<span class='mut'>needs the real study; the synthetic data has no version ranges.</span>"}</li>
         <li><b>Software without a version</b> — every open CVE of the product is <i>assumed</i> present; the report counts these separately.</li></ol>
         <p class="small" style="color:var(--ink2);margin:10px 0 0">Patch benefit = criticality × exposure × P(at least one of its CVEs is exploited). A CVE shared by two products on a host is counted once${real ? "; IIS on Windows is patched by the Windows update" : ""}.</p>
-        <p class="small mut" style="margin:10px 0 0">${real ? "Hindsight outcomes use the real CISA KEV catalog, so they are meaningful for uploaded inventories too." : "Hindsight outcomes come from the synthetic KEV labels, so they are only meaningful for the synthetic network."}</p></div></div></div>
+        <p class="small mut" style="margin:10px 0 0">${real ? "Hindsight uses CISA KEV. CVEs with less than 365 days of follow-up are marked not yet observable." : "Hindsight outcomes come from the synthetic KEV labels, so they are only meaningful for the synthetic network."}</p></div></div></div>
     <div id="up-result"></div>`;
   const term = $("#term"), result = $("#up-result");
   const log = async lines => {

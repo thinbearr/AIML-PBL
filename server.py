@@ -35,6 +35,7 @@ WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT / "src"))
 from common import dataset, load_config  # noqa: E402
 import model as model_mod  # noqa: E402,F401  (needed to unpickle the featurizer)
+from publication import predictors
 import planner_worker  # noqa: E402
 from data_synth import PRODUCTS  # noqa: E402
 from inventory_import import parse as parse_inventory  # noqa: E402
@@ -66,7 +67,6 @@ def load_study(name=None):
         sys.exit(f"The {DS.name} study artifacts are missing ({', '.join(missing)}). "
                  f"Run: python run_pipeline.py --dataset {DS.name}")
     SCORED = pd.read_parquet(DS.proc / "scored_cves.parquet")
-    OPEN_CVES = SCORED[(SCORED.split == "test") & SCORED["product"].isin(KNOWN)].reset_index(drop=True)
     RAWDF = pd.read_parquet(DS.raw).set_index("cve_id")
     MODEL = joblib.load(DS.proc / "model.joblib")
     MODEL_METRICS = json.loads((DS.res / "model_metrics.json").read_text(encoding="utf-8"))
@@ -76,6 +76,21 @@ def load_study(name=None):
     if PLANNER.uses_text:   # CySecBERT description vectors, memory-mapped; looked up by CVE id
         ids = np.load(DS.proc / "desc_embedding_ids.npy")
         EMB = (np.load(DS.proc / "desc_embeddings.npy", mmap_mode="r"), pd.Series(np.arange(len(ids)), index=ids))
+    affected = pd.read_parquet(DS.affected) if DS.affected and DS.affected.exists() else None
+    live_path = DS.proc / "live_cves.parquet"
+    if DS.name == "real" and live_path.exists():
+        live = pd.read_parquet(live_path)
+        if live.attrs.get("model_sha256") != hashlib.sha256((DS.proc / "model.joblib").read_bytes()).hexdigest():
+            raise RuntimeError("Live scores belong to a different model. Run python src/refresh.py.")
+        if len(live):
+            ranges = [{"cve_id": cid, **entry} for cid, entries in zip(live.cve_id, live.pop("affected"))
+                      for entry in entries]
+            if ranges:
+                affected = pd.concat([affected, pd.DataFrame(ranges)], ignore_index=True)
+            RAWDF = pd.concat([RAWDF, live.set_index("cve_id")])
+            SCORED = pd.concat([SCORED, live.reindex(columns=SCORED.columns)], ignore_index=True)
+    OPEN_CVES = SCORED[SCORED.split.isin(["test", "post_study", "unlabelled"]) &
+                       SCORED["product"].isin(KNOWN)].reset_index(drop=True)
     train_ids = SCORED.loc[SCORED.split == "train", "cve_id"].sample(80, random_state=cfg["seed"])
     XBG = planner_matrix(list(train_ids))
     BASE_RAW = float(PLANNER.raw(XBG).mean())  # average model score of a typical CVE
@@ -92,12 +107,16 @@ def load_study(name=None):
         "EPSS inside the model": [c for c in cols if c in ("epss", "epss_known")],
     }
     GROUPS = {g: c for g, c in GROUPS.items() if c}
-    RANGES = RangeIndex(pd.read_parquet(DS.affected)) if DS.affected and DS.affected.exists() else None
+    RANGES = RangeIndex(affected) if affected is not None else None
 
 
 def planner_matrix(cve_ids):
     """Feature rows for the planner's model: publication-time features, plus CySecBERT components if it uses text."""
-    x = MODEL["featurizer"].transform(RAWDF.loc[cve_ids].reset_index())
+    x = MODEL["featurizer"].transform(predictors(RAWDF.loc[cve_ids].reset_index()))
+    if PLANNER.uses_text and "text_pcs" in RAWDF and len(cve_ids) == 1:
+        pcs = RAWDF.at[cve_ids[0], "text_pcs"]
+        if isinstance(pcs, (list, np.ndarray)):
+            return pd.concat([x, pd.DataFrame([pcs], columns=[f"bert_{i}" for i in range(len(pcs))])], axis=1)
     emb = None
     if EMB is not None:
         vectors, pos = EMB
@@ -117,6 +136,7 @@ class Inv:
         self.hosts, self.patches, self.links, self.seed = hosts.reset_index(drop=True), patches, links, seed
         self.T, self.D = float(patches.cost.sum()), float(patches.downtime.sum())
         self.total_risk = float(patches.benefit.sum())
+        self.unobservable = int(links.label.isna().sum())
         self.total_exploited = int(links.label.sum())
         self.exposed = links.loc[links.label == 1, "patch_id"].unique()   # patches holding a later-KEV CVE
         self.top = links.sort_values("risk", ascending=False).drop_duplicates("patch_id").set_index("patch_id")
@@ -247,6 +267,7 @@ def summarize(inv, x, strategy, rt):
             "hosts_touched": int(sel.host.nunique()), "exploited_covered": int(lk.label.sum()),
             "coverage_pct": 100 * float(lk.label.sum()) / max(inv.total_exploited, 1),
             "exposure_coverage_pct": 100 * float(np.isin(inv.exposed, sel.patch_id).sum()) / max(len(inv.exposed), 1),
+            "unobservable": inv.unobservable, "unobservable_selected": int(lk.label.isna().sum()),
             "exposures_total": int(len(inv.exposed))}
 
 
@@ -254,6 +275,7 @@ def api_plan(q, inv):
     strategy, pct, dt, deps, ext = params(q)
     x, rt = solve(inv, strategy, pct, dt, deps, ext)
     sel = inv.patches[x]
+    unknown_per = inv.links[inv.links.label.isna()].groupby("patch_id").size()
     exp_per = inv.links[inv.links.label == 1].groupby("patch_id").size()
     rows = []
     for r in sel.sort_values("benefit", ascending=False).itertuples():
@@ -263,6 +285,7 @@ def api_plan(q, inv):
                      "benefit": round(r.benefit, 3), "cost": round(r.cost, 2), "downtime": r.downtime,
                      "requires": int(r.requires), "top_cve": top.cve_id, "top_p": round(float(top.p_exploit), 3),
                      "ratio": round(r.benefit / r.cost, 3), "exploited": int(exp_per.get(r.patch_id, 0)),
+                     "unobservable": int(unknown_per.get(r.patch_id, 0)),
                      "effort_source": getattr(r, "effort_source", "estimate")})
     patched = set(sel.host)
     resid = inv.patches.assign(sel=x).loc[lambda d: ~d.sel].groupby("host").benefit.sum()
@@ -300,7 +323,7 @@ def api_patch(q, inv):
     lk = inv.links[inv.links.patch_id == pid].sort_values("risk", ascending=False)
     meta = SCORED.set_index("cve_id")
     cves = [{"cve_id": c.cve_id, "p_exploit": round(float(c.p_exploit), 3), "cvss": float(c.cvss),
-             "epss": round(float(c.epss), 3), "risk": round(float(c.risk), 3), "kev_later": int(c.label),
+             "epss": round(float(c.epss), 3), "risk": round(float(c.risk), 3), "kev_later": int(c.label) if pd.notna(c.label) else None,
              "desc": str(meta.loc[c.cve_id, "description"]) if c.cve_id in meta.index else ""}
             for c in lk.head(25).itertuples()]
     req = None
@@ -329,7 +352,7 @@ def api_replay(q, inv):
         rows = selected[["patch_id", "host", "product", "cost", "benefit", "max_cvss", "requires"]]
         plans.append({**summarize(inv, x, strategy, rt), "patches": rows.to_dict("records")})
     return {"inventory_id": inv.inventory_id, "budget": pct / 100 * inv.T, "pct": pct,
-            "total_exploited": inv.total_exploited, "deps": deps, "plans": plans}
+            "total_exploited": inv.total_exploited, "unobservable": inv.unobservable, "deps": deps, "plans": plans}
 
 
 def api_host(q, inv):
@@ -350,7 +373,7 @@ def api_host(q, inv):
 # ---------------------------------------------------------------- CVEs / model
 def api_cves(q):
     df = SCORED
-    s = choice(q, "split", "test", ("all", "train", "val", "test"))
+    s = choice(q, "split", "test", ("all", "train", "val", "test", "post_study", "unlabelled"))
     if s != "all":
         df = df[df.split == s]
     qq = q1(q, "q", "").strip().lower()
@@ -362,7 +385,7 @@ def api_cves(q):
     sub = df.iloc[page * size:(page + 1) * size]
     return {"total": int(len(df)), "page": page, "rows": [
         {"cve_id": r.cve_id, "product": r.product, "published": str(r.published.date()), "cvss": float(r.cvss),
-         "epss": round(float(r.epss), 3), "p_exploit": round(float(r.p_exploit), 4), "label": int(r.label),
+         "epss": round(float(r.epss), 3), "p_exploit": round(float(r.p_exploit), 4), "label": int(r.label) if pd.notna(r.label) else None,
          "split": r.split} for r in sub.itertuples()]}
 
 
@@ -390,7 +413,7 @@ def api_cve(q, inv):
     return {"cve_id": cid, "product": r["product"], "vendor": r.vendor, "type": r.ptype,
             "published": str(r.published.date()), "cvss": float(r.cvss), "epss": round(float(r.epss), 3),
             "p_exploit": full, "description": r.description, "cwe": int(r.cwe), "split": r.split,
-            "label": int(r.label), "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
+            "label": int(r.label) if pd.notna(r.label) else None, "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
             "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW,
             "contrib": contrib, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
             "model_name": PLANNER.name,
@@ -441,7 +464,7 @@ def api_model(_):
 
 
 def api_data(_):
-    df = SCORED.copy()
+    df = SCORED[SCORED.split.isin(["train", "val", "test"])].copy()
     df["year"] = df.published.dt.year
     by_year = df.groupby("year").agg(n=("label", "size"), pos=("label", "sum")).reset_index()
     by_year["rate"] = 100 * by_year.pos / by_year.n
@@ -553,6 +576,9 @@ class Inventories:
             digest.update(path.read_bytes())
         if DS.affected and DS.affected.exists():
             digest.update(DS.affected.read_bytes())
+        live_path = DS.proc / "live_cves.parquet"
+        if DS.name == "real" and live_path.exists():
+            digest.update(live_path.read_bytes())
         self.generation = digest.hexdigest()
         self.default = make_inventory(cfg["seed"])
         self.default.inventory_id = self.public_id("default")

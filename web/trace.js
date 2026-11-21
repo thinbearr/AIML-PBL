@@ -20,7 +20,7 @@ async function traceCve(card, svg) {
     [`p(exploit) = ${nf(c.p_exploit, 3)}`, "Calibrated probability from publication-time features"],
     [`risk ${nf(c.risk, 3)} on ${esc(p.host)}`, `${nf(c.p_exploit, 3)} × ${nf(f.top_impact, 2)} impact × ${p.criticality} criticality × ${nf(f.exposure_weight, 2)} (${esc(p.exposure)})`],
     [`Patch #${p.patch_id}: ${nf(p.benefit, 2)} benefit for ${nf(p.cost, 1)} h`, `${s} selects it at a ${budgetPercent(plan.pct)}% budget (${detail.n_total_cves} CVEs covered)`],
-    [c.kev_later ? "Exploited later: covered by the plan" : "Not exploited in the follow-up year", "Backtest scores the plan against later KEV entries"],
+    [c.kev_later == null ? "Not yet observable" : c.kev_later ? "Exploited later: covered by the plan" : "Not exploited in the follow-up year", "Backtest scores the plan against later KEV entries"],
     ["Visible in the planner and host drawer", `<a class="textlink" href="#/network?host=${encodeURIComponent(p.host)}&patch=${p.patch_id}">Open ${esc(p.host)} on the network map</a>`]
   ];
   const value = ticket.querySelector(".trace-value"), stageLabel = ticket.querySelector(".figure-label");

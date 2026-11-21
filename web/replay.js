@@ -84,7 +84,7 @@ PAGES.replay.render = (view,token) => {
       reveal.disabled=step!==total;
       if(step!==total) revealed=false;
       reveal.textContent=revealed?"Hide outcomes":"Reveal outcomes";
-      results.innerHTML=revealed?lanes.map(({plan})=>`<div><b>${STRAT[plan.strategy].name}</b><strong>${nf(plan.exploited_covered)} / ${nf(data.total_exploited)}</strong><span>${data.total_exploited?pc(plan.coverage_pct,1)+" covered":"No labelled positive cases"} · host–CVE instances</span></div>`).join(""):"";
+      results.innerHTML=revealed?lanes.map(({plan})=>`<div><b>${STRAT[plan.strategy].name}</b><strong>${nf(plan.exploited_covered)} / ${nf(data.total_exploited)}</strong><span>${data.total_exploited?pc(plan.coverage_pct,1)+" covered":"No labelled positive cases"} · host–CVE instances${data.unobservable ? " · " + nf(data.unobservable) + " not yet observable" : ""}</span></div>`).join(""):"";
     }
     function advance() {
       if(!alive() || ticket!==version || !playing) return;

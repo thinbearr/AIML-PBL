@@ -15,6 +15,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Rebuild the real study: `python run_pipeline.py --dataset real` (downloads, embeddings and the raw NVD cache are
   reused when present; a full model + backtest run takes ~15 min on CPU)
 - Synthetic study: `python run_pipeline.py`
+- Refresh live scores: `python src/refresh.py`, then restart the real server. `--retrain` rebuilds the fixed study first.
 - Re-download data: `python src/ingest_real.py` (NVD API key in the git-ignored `.env` as `NVD_API_KEY=...`)
 - CySecBERT embeddings: `python src/text_embed.py`; needs `pip install -r requirements-text.txt`; uses an NVIDIA GPU
   if the CUDA build of PyTorch is installed (~12 min on a GTX 1660 Ti, ~2 h on CPU)
@@ -50,4 +51,4 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 ## Open decisions (ask the team before acting)
 - Planner model: keep XGBoost + EPSS, or add a validation stress test that blanks ~20% of product fields (NVD's 2024
   backlog) and choose the model that holds up (likely RF + CySecBERT). See README "Open decisions".
-- Scoring CVEs published after 2024 and a scheduled data refresh.
+- Operational post-2024 rows stay outside the fixed study. Null labels mean the full follow-up window is still open.
