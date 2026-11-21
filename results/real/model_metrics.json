@@ -248,6 +248,23 @@
       "selected": "xgboost",
       "test_pr_auc": 0.18712929594338687,
       "test_stacked_pr_auc": 0.31400818113441153
+    },
+    "calibration_experiment": {
+      "selected": "recent_year",
+      "policies": {
+        "recent_year": {
+          "validation_brier": 0.00343997909081891,
+          "test_brier": 0.0030378894675350265,
+          "test_pr_auc": 0.31400818113441153
+        },
+        "pooled_years": {
+          "validation_brier": 0.00345633081916751,
+          "test_brier": 0.003198540365500311,
+          "test_pr_auc": 0.282838681832674
+        }
+      },
+      "validation_year": 2023,
+      "base_model": "xgboost"
     }
   }
 }

@@ -15,6 +15,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Rebuild the real study: `python run_pipeline.py --dataset real` (downloads, embeddings and the raw NVD cache are
   reused when present; a full model + backtest run takes ~15 min on CPU)
 - Synthetic study: `python run_pipeline.py`
+- Compare pooled vs recent-year EPSS calibration: `python src/validation.py --calibration`.
 - Refresh live scores: `python src/refresh.py`, then restart the real server. `--retrain` rebuilds the fixed study first.
 - Re-download data: `python src/ingest_real.py` (NVD API key in the git-ignored `.env` as `NVD_API_KEY=...`)
 - CySecBERT embeddings: `python src/text_embed.py`; needs `pip install -r requirements-text.txt`; uses an NVIDIA GPU

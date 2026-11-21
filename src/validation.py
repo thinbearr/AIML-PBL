@@ -8,7 +8,7 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score
+from sklearn.metrics import average_precision_score, brier_score_loss
 from sklearn.preprocessing import StandardScaler
 
 from common import dataset, load_config
@@ -92,8 +92,56 @@ def stress_experiment():
     print(json.dumps(report, indent=2))
 
 
+def evaluate_calibration():
+    """Validate calibration history length before fitting on the final pre-test years."""
+    ds, cfg = dataset("real"), load_config("real")
+    bundle = joblib.load(ds.proc / "model.joblib")
+    key = bundle["planner"].key
+    history = {}
+    for year in (2021, 2022, 2023):
+        frame, pred = validation_fold(ds, cfg, bundle, year, [key])
+        history[year] = (stack_features(pred[key]["normal"], frame), frame.label.to_numpy())
+
+    def fit(years):
+        x, y = zip(*(history[year] for year in years))
+        return LogisticRegression(C=1., max_iter=1000).fit(np.concatenate(x), np.concatenate(y))
+
+    scores = {}
+    for policy, years in {"recent_year": [2022], "pooled_years": [2021, 2022]}.items():
+        z, y = history[2023]
+        p = fit(years).predict_proba(z)[:, 1]
+        scores[policy] = {"validation_brier": float(brier_score_loss(y, p))}
+    winner = min(scores, key=lambda policy: scores[policy]["validation_brier"])
+    test = pd.read_parquet(ds.raw)
+    test = test[test.published.dt.year == 2024]
+    pm = bundle["planner"]
+    emb = load_embeddings(ds, test.cve_id) if pm.uses_text else None
+    raw = pm.raw(pm.matrix(bundle["featurizer"].transform(test), emb))
+    z = stack_features(raw, test)
+    curves = []
+    for policy, years in {"recent_year": [2023], "pooled_years": [2021, 2022, 2023]}.items():
+        p = fit(years).predict_proba(z)[:, 1]
+        scores[policy].update(test_brier=float(brier_score_loss(test.label, p)),
+                              test_pr_auc=float(average_precision_score(test.label, p)))
+        bins = pd.DataFrame({"predicted": p, "observed": test.label.to_numpy()})
+        curve = bins.groupby(pd.qcut(p, 10, duplicates="drop"), observed=True).agg(
+            mean_predicted=("predicted", "mean"), observed_rate=("observed", "mean"), count=("observed", "size"))
+        curves.append(curve.reset_index(drop=True).assign(policy=policy))
+    pd.concat(curves).to_csv(ds.res / "calibration_comparison.csv", index=False)
+    path = ds.res / "model_metrics.json"
+    metrics = json.loads(path.read_text())
+    metrics["_meta"]["calibration_experiment"] = {"selected": winner, "policies": scores,
+                                                   "validation_year": 2023, "base_model": key}
+    path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    print(winner, scores)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stress", action="store_true", required=True)
-    parser.parse_args()
-    stress_experiment()
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--stress", action="store_true")
+    action.add_argument("--calibration", action="store_true")
+    if parser.parse_args().stress:
+        stress_experiment()
+    else:
+        evaluate_calibration()

@@ -150,6 +150,13 @@ PAGES.model.render = async (v, token) => {
     note.textContent = `The optional 20% missing-product experiment selected ${stress.selected} (validation mean ${nf(stress.folds[stress.selected].validation_mean, 3)}, stacked test PR-AUC ${nf(stress.test_stacked_pr_auc, 3)}). The experiment followed the observed 2024 gap.`;
     v.appendChild(note);
   }
+  const calibrationTest = m.metrics._meta.calibration_experiment;
+  if (calibrationTest) {
+    const note = document.createElement("p");
+    note.className = "caption";
+    note.textContent = `Calibration history selected on ${calibrationTest.validation_year}: ${calibrationTest.selected.replaceAll("_", " ")}. Test Brier: recent year ${nf(calibrationTest.policies.recent_year.test_brier, 6)}, pooled years ${nf(calibrationTest.policies.pooled_years.test_brier, 6)}.`;
+    $("#m-cal").after(note);
+  }
   const cal = m.calibration, mx = Math.max(...cal.map(r => r.mean_predicted));
   LineChart($("#m-cal"), { height: 260, xlabel: "Mean predicted probability", ylabel: "Observed rate", xfmt: v => nf(v, 2), yfmt: v => nf(v, 2), xmax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))), ymax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))),
     series: [{ name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [niceMax(mx), niceMax(mx)]] }, { name: pm.name || "Planner", color: "var(--acc)", dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });

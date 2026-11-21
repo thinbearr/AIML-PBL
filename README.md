@@ -242,6 +242,24 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
 * **Product:** each CVE is attributed to its most frequent CPE product, except that one of the 40 supported products
   with version ranges wins (CVE-2021-44228 is `log4j`, not one of the Cisco products that bundle it).
 
+### Calibration history
+
+The deployed EPSS stacker already fits on the last labelled validation year. After examining the 2024 reliability
+curve, we compared that policy with pooling all available forward predictions. For the 2023 validation check, each
+base classifier trained on years before its prediction year. The recent stacker fitted on 2022 predictions and the
+pooled stacker on 2021–2022. **Lower 2023 Brier score selected the recent-year policy**. For the 2024 report, both
+policies then refitted using their respective histories through 2023.
+
+| Calibration history | 2023 validation Brier | 2024 Brier | 2024 PR-AUC |
+|---|---:|---:|---:|
+| Most recent year | **0.003440** | **0.003038** | **0.314** |
+| Pooled years | 0.003456 | 0.003199 | 0.283 |
+
+The deployed planner's highest 2024 quantile predicted **3.29%**, with **2.75%** observed. The next quantile
+predicted **0.10%**, with **0.48%** observed. Calibration error changes direction across the distribution.
+The deployed curve is shown on the Risk model page. Both ten-bin curves, including bin sizes, are in
+`results/real/calibration_comparison.csv`. Reproduce with `python src/validation.py --calibration`.
+
 ### Missing-product stress test
 
 We added this experiment **after observing the 18.8% product-data gap in the 2024 test cohort**. It measures
