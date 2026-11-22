@@ -37,6 +37,13 @@ else:
 steps += [("model", lambda: model.main(args.dataset)), ("simulate", lambda: simulate.main(args.dataset)),
           ("evaluate", lambda: evaluate.main(args.dataset))]
 
+if args.dataset == "real":
+    from common import dataset
+    from refresh import rescore
+    ds = dataset("real")
+    if args.download or (build_real.REAL / "nvd/cursor.json").exists():
+        steps.append(("score post-study CVEs with the rebuilt planner", rescore))
+
 for k, (name, fn) in enumerate(steps, 1):
     t = time.time()
     print(f"\n=== {k}/{len(steps)} {name} ({args.dataset}) ===")

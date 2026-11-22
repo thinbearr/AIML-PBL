@@ -39,7 +39,10 @@ def rescore():
     ds, cfg = dataset("real"), load_config("real")
     nvd = build_real.read_records(live=True)
     if not nvd.empty:
-        nvd = nvd[nvd.published > "2024-12-31"]
+        # An NVD publication-date correction can cross the study boundary. The frozen
+        # study retains ownership of its original IDs and their out-of-fold scores.
+        study_ids = pd.read_parquet(ds.raw, columns=["cve_id"]).cve_id
+        nvd = nvd[(nvd.published > "2024-12-31") & ~nvd.id.isin(study_ids)]
     model_path = ds.proc / "model.joblib"
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     catalog = json.loads((build_real.REAL / "kev.json").read_text(encoding="utf-8"))
@@ -83,7 +86,8 @@ def main():
             print("The December 2024 EPSS snapshot is available. Run with --retrain to rebuild the study.")
     if args.retrain:
         subprocess.run([sys.executable, str(ROOT / "run_pipeline.py"), "--dataset", "real"], check=True)
-    rescore()
+    else:
+        rescore()
 
 
 if __name__ == "__main__":
