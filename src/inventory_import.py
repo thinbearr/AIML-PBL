@@ -183,7 +183,9 @@ def parse(text, scored, open_cves, ranges, known):
             cve_sets.append(matches & scored_ids)
             if unresolved or not build:
                 windows_fallback.append({"host": r.host, "edition": edition, "level": r.os_level or ver,
-                                         "build": build, "uncertain_cves": len(unresolved & scored_ids)})
+                                         "build": build, "uncertain_cves": len(unresolved & scored_ids),
+                                         "uncertain_cve_ids": sorted(unresolved & scored_ids),
+                                         "action": "Verify affected status with the vendor advisory or scanner evidence."})
             kinds.append("versioned")
         elif ranges is not None and ver and ranges.has(prod):
             cve_sets.append(ranges.affecting(prod, ver) & scored_ids)

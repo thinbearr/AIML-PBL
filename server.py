@@ -35,8 +35,9 @@ WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT / "src"))
 from common import dataset, load_config  # noqa: E402
 import model as model_mod  # noqa: E402,F401  (needed to unpickle the featurizer)
-from explain import TreeAttribution
+from explain import TreeAttribution, explain_stacker
 from publication import predictors
+from operations import refresh_health
 import planner_worker  # noqa: E402
 from data_synth import PRODUCTS  # noqa: E402
 from inventory_import import parse as parse_inventory  # noqa: E402
@@ -55,14 +56,16 @@ ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
 # main module on Windows) stay small.
 DS = cfg = SCORED = OPEN_CVES = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
 LIVE_INFO = None
+OPERATIONAL = None
 TREE_EXPLAINER = None
+STACK_BACKGROUND = None
 BASE_RAW = 0.0
 POOL = SolverPool(0)
 
 
 def load_study(name=None):
     global DS, cfg, SCORED, OPEN_CVES, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
-    global TREE_EXPLAINER, LIVE_INFO
+    global TREE_EXPLAINER, LIVE_INFO, OPERATIONAL, STACK_BACKGROUND
     LIVE_INFO = None
     DS = dataset(name)
     cfg = load_config(DS.name)
@@ -82,12 +85,19 @@ def load_study(name=None):
         ids = np.load(DS.proc / "desc_embedding_ids.npy")
         EMB = (np.load(DS.proc / "desc_embeddings.npy", mmap_mode="r"), pd.Series(np.arange(len(ids)), index=ids))
     affected = pd.read_parquet(DS.affected) if DS.affected and DS.affected.exists() else None
+    corrections, removed = [], []
     live_path = DS.proc / "live_cves.parquet"
     if DS.name == "real" and live_path.exists():
         live = pd.read_parquet(live_path)
         if live.attrs.get("model_sha256") != hashlib.sha256((DS.proc / "model.joblib").read_bytes()).hexdigest():
             raise RuntimeError("Live scores belong to a different model. Run python src/refresh.py.")
-        LIVE_INFO = {**live.attrs, "cves": len(live), "unlabelled": int(live.label.isna().sum()) if len(live) else 0}
+        corrections, removed = live.attrs.get("study_corrections", []), live.attrs.get("removed_cves", [])
+        if "study_ranges" in live.attrs:
+            affected = pd.DataFrame(live.attrs["study_ranges"])
+        LIVE_INFO = {k: live.attrs.get(k) for k in ("model_sha256", "kev_release", "epss_latest", "refreshed_at")}
+        LIVE_INFO.update(cves=len(live), unlabelled=int(live.label.isna().sum()) if len(live) else 0,
+                         corrected_study_cves=len(corrections), withdrawn_cves=len(removed))
+        live.attrs.clear()
         if len(live):
             ranges = [{"cve_id": cid, **entry} for cid, entries in zip(live.cve_id, live.pop("affected"))
                       for entry in entries]
@@ -95,11 +105,14 @@ def load_study(name=None):
                 affected = pd.concat([affected, pd.DataFrame(ranges)], ignore_index=True)
             RAWDF = pd.concat([RAWDF, live.set_index("cve_id")])
             SCORED = pd.concat([SCORED, live.reindex(columns=SCORED.columns)], ignore_index=True)
-    OPEN_CVES = SCORED[SCORED.split.isin(["test", "post_study", "unlabelled"]) &
-                       SCORED["product"].isin(KNOWN)].reset_index(drop=True)
+    OPERATIONAL = operational_catalogue(SCORED, corrections, removed)
+    OPEN_CVES = OPERATIONAL[OPERATIONAL.split.isin(["test", "post_study", "unlabelled"]) &
+                            OPERATIONAL["product"].isin(KNOWN)].reset_index(drop=True)
     train_ids = SCORED.loc[SCORED.split == "train", "cve_id"].sample(80, random_state=cfg["seed"])
     XBG = planner_matrix(list(train_ids))
     BASE_RAW = float(PLANNER.raw(XBG).mean())  # average model score of a typical CVE
+    STACK_BACKGROUND = (model_mod.stack_features(PLANNER.raw(XBG), RAWDF.loc[list(train_ids)])
+                        if MODEL.get("stack") is not None else None)
     cols = list(XBG.columns)
     GROUPS = {
         "CVSS vector (AV/AC/PR/UI/S)": [c for c in cols if c.split("_")[0] in ("av", "ac", "pr", "ui", "scope")],
@@ -116,6 +129,16 @@ def load_study(name=None):
     TREE_EXPLAINER = (TreeAttribution(PLANNER, XBG) if PLANNER.key in
                       {"xgboost", "xgboost_bert", "random_forest", "rf_bert"} else None)
     RANGES = RangeIndex(affected) if affected is not None else None
+
+
+def operational_catalogue(scored, corrections, removed):
+    """Apply current matching metadata without altering frozen scores or evaluation rows."""
+    current = scored[~scored.cve_id.isin(removed)].copy().set_index("cve_id")
+    if corrections:
+        updates = pd.DataFrame(corrections).set_index("cve_id")
+        fields = [c for c in ("product", "vendor", "ptype", "description", "cvss", "cwe", "av", "c", "i", "a") if c in updates]
+        current.update(updates[fields])
+    return current.reset_index()
 
 
 def planner_matrix(cve_ids):
@@ -189,8 +212,8 @@ def build_upload(body):
     text, name = body.get("csv", ""), body.get("name", "upload.csv")
     if not isinstance(text, str) or not isinstance(name, str):
         raise ValueError("csv and name must be strings.")
-    items, report, cols, df = parse_inventory(text, SCORED, OPEN_CVES, RANGES, KNOWN)
-    hosts, patches, links, dropped = build_from_items(SCORED, cfg, items, cfg["seed"])
+    items, report, cols, df = parse_inventory(text, OPERATIONAL, OPEN_CVES, RANGES, KNOWN)
+    hosts, patches, links, dropped = build_from_items(OPERATIONAL, cfg, items, cfg["seed"])
     inv = Inv(hosts, patches, links, cfg["seed"])
     inv.source, inv.name, inv.report = "upload", name, report
     report.update({"cves": int(links.cve_id.nunique()), "instances": int(len(links)), "patches": int(len(patches)),
@@ -407,9 +430,13 @@ def api_cve(q, inv):
     raw_full = float(PLANNER.raw(x)[0])
     full = float(r.p_exploit)
     stacked = None
+    stack_explanation = None
     if MODEL.get("stack") is not None:   # real data: the planner's probability combines the model with EPSS
         row = RAWDF.loc[[cid]]
         stacked = {"epss_percentile": float(row.epss_pct.iloc[0]), "epss_known": bool(row.epss_known.iloc[0])}
+        stack_explanation = explain_stacker(MODEL["stack"], model_mod.stack_features([raw_full], row), STACK_BACKGROUND)
+        stack_explanation.update(stored_probability=full, stored_score_difference=full-stack_explanation["output"],
+                                 score_source="full fitted model; stored training probabilities are out-of-fold")
     shap = TREE_EXPLAINER.explain(x, GROUPS) if TREE_EXPLAINER is not None else None
     if shap:
         contrib = shap["contrib"]
@@ -426,7 +453,10 @@ def api_cve(q, inv):
             "p_exploit": full, "score_source": "out_of_fold" if r.split == "train" else "stored", "description": r.description, "cwe": int(r.cwe), "split": r.split,
             "label": int(r.label) if pd.notna(r.label) else None, "kev_date": (str(pd.Timestamp(r.kev_date).date()) if pd.notna(r.kev_date) else None),
             "av": r.av, "impact": f"C:{r.c} I:{r.i} A:{r.a}", "raw_score": raw_full, "baseline_raw": BASE_RAW,
-            "contrib": contrib, "shap": shap, "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
+            "contrib": contrib, "shap": shap, "stack_explanation": stack_explanation,
+            "instances": int(len(inv_rows)), "stacked_with_epss": stacked,
+            "operational_status": "active" if cid in set(OPERATIONAL.cve_id) else "withdrawn",
+            "cvss_missing": bool(RAWDF.loc[cid].get("cvss_missing", False) == True),
             "model_name": PLANNER.name,
             "rank_pct": float((SCORED.p_exploit >= full).mean() * 100), "dataset": DS.name}
 
@@ -467,7 +497,12 @@ def model_artifacts():
 
 def api_model(_):
     res = DS.res
+    def evidence(path):
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     return {"metrics": MODEL_METRICS, "dataset": provenance(), "artifacts": model_artifacts(),
+            "uncertainty": evidence(res / "cve_uncertainty.json"),
+            "inventory_uncertainty": evidence(res / "inventory_uncertainty.json"),
+            "later_period": evidence(ROOT / "results/publication/later_period.json") if DS.name == "real" else None,
             "importance": pd.read_csv(res / "feature_importance.csv").head(15).to_dict("records"),
             "calibration": pd.read_csv(res / "calibration_curve.csv").to_dict("records"),
             "sensitivity": pd.read_csv(res / "cost_sensitivity.csv").to_dict("records"),
@@ -754,6 +789,7 @@ class Handler(BaseHTTPRequestHandler):
             store.check()
             return {"status": "ok", "storage": "sqlite", "dataset": DS.name, "dataset_label": DS.label,
                     "scored_cves": len(SCORED), "live": LIVE_INFO, "version_matching": RANGES is not None,
+                    "refresh": refresh_health(LIVE_INFO) if DS.name == "real" else None,
                     "mode": "team" if self.server.team else "local", "tls": self.server.tls,
                     "solver_workers": POOL.workers}
         if path in ("/api/session", "/api/login", "/api/logout") or path.startswith("/api/workspaces"):
@@ -987,6 +1023,7 @@ def main(argv=None):
     parser.add_argument("port", nargs="?", type=int, default=8000)
     parser.add_argument("--host", default="127.0.0.1", help="interface to listen on (0.0.0.0 for every interface)")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--reload-on-refresh", action="store_true", help="exit with code 75 after a new live catalogue; use serve.py to restart")
     parser.add_argument("--dataset", choices=("synthetic", "real"), default=os.environ.get("TRIAGE_DATASET"),
                         help="study artifacts to serve (default: $TRIAGE_DATASET or synthetic)")
     parser.add_argument("--db", default=os.environ.get("TRIAGE_DB_PATH", str(ROOT / "data/local/workspaces.sqlite3")),
@@ -1030,6 +1067,18 @@ def main(argv=None):
     srv.jobs = Jobs(srv.inventories.store)
     POOL = SolverPool(args.workers)
     stop = threading.Event()
+    reloaded = threading.Event()
+    if args.reload_on_refresh and DS.name == "real":
+        path = DS.proc / "live_cves.parquet"
+        stamp = path.stat().st_mtime_ns if path.exists() else None
+        def watch_catalogue():
+            while not stop.wait(10):
+                current = path.stat().st_mtime_ns if path.exists() else None
+                if current is not None and current != stamp:
+                    reloaded.set()
+                    srv.shutdown()
+                    return
+        threading.Thread(target=watch_catalogue, daemon=True).start()
     if args.backup_dir:
         threading.Thread(target=backup_loop, args=(srv.inventories.store, args.backup_dir, args.backup_hours,
                                                    args.backup_keep, stop), daemon=True).start()
@@ -1050,7 +1099,8 @@ def main(argv=None):
         finally:
             stop.set()
             POOL.shutdown()
+    return 75 if reloaded.is_set() else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -183,6 +183,14 @@ PAGES.evidence.render = async (v, token) => {
     BarChart($("#e-rt"), { fmt: v => nf(v, 2) + " s", rows: ["ml_greedy", "ml_ilp", "ml_nsga2"].map(s => ({ label: STRAT[s].name, value: at(s, b).runtime_mean, color: STRAT[s].color })) });
   };
   let budget = 0.2;
+  if (mod.later_period) {
+    const later = mod.later_period, ml = later.models.legacy_planner, ep = later.models.epss;
+    v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>Later-period check with publication-time inputs</h3><p>${esc(later.protocol.later_test_start)} to ${esc(later.protocol.later_test_end)}: ${nf(later.n)} CVEs, ${nf(later.positives)} added to KEV within 365 days. This check does not select a replacement model.</p><p>Frozen planner PR-AUC <b>${nf(ml.pr_auc, 3)}</b> versus EPSS <b>${nf(ep.pr_auc, 3)}</b>. Paired gap: ${nf(ml.paired_ap_gap, 3)}; 95% CVE-bootstrap interval [${ml.paired_ap_gap_ci95.map(x=>nf(x,3)).join(", ")}].</p><p>Historical training used enriched NVD records. Original receipt inputs expose a distribution mismatch. No publication-time replacement model is available because the archive returned no receipts for the training years.</p></section>`);
+  }
+  if (mod.uncertainty && mod.inventory_uncertainty) {
+    const p = mod.uncertainty.models.planner;
+    v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>Two separate sources of uncertainty</h3><p>2024 planner PR-AUC 95% interval: [${p.pr_auc_ci95.map(x=>nf(x,3)).join(", ")}]. Paired PR-AUC gap versus EPSS: [${p.paired_ap_gap_ci95.map(x=>nf(x,3)).join(", ")}]. These resample CVEs with fixed class counts.</p><p>Inventory intervals hold CVEs and the model fixed: ${mod.inventory_uncertainty.budgets.map(r=>`${nf(100*r.budget_frac,0)}% budget: ${nf(r.mean_gap_points,1)} points [${r.gap_ci95.map(x=>nf(x,1)).join(", ")}]`).join("; ")}. Neither measures uncertainty from retraining or future distribution shifts.</p></section>`);
+  }
   $$("#e-b button").forEach(bt => bt.onclick = () => { $$("#e-b button").forEach(x => press(x,x === bt)); budget = +bt.dataset.b; draw(budget); });
   $$("#e-m button").forEach(bt => bt.onclick = () => { $$("#e-m button").forEach(x => press(x,x === bt)); metric = bt.dataset.m; draw(budget); drawCurves(); });
   draw(budget);

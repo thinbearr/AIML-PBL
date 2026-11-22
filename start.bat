@@ -38,7 +38,7 @@ if not exist "data\processed\model.joblib" (
 
 title AIML-PBL demo (%DATASET% data) - http://127.0.0.1:%PORT%
 echo Starting backend + frontend at http://127.0.0.1:%PORT% with the %DATASET% study  (browser opens when it is ready)
-"%PYTHON_EXE%" server.py "%PORT%" --dataset %DATASET%
+"%PYTHON_EXE%" serve.py "%PORT%" --dataset %DATASET%
 echo.
 echo Server stopped.
 pause

@@ -74,15 +74,20 @@ def fetch(url, headers=None, tries=6, timeout=120):
 
 
 def parse_cve(c):
-    """Reduce one NVD record to the fields we use. Returns None when there is no CVSS v3 data."""
+    """Retain non-rejected CVEs, including records without a CVSS v3 vector."""
     cv = None
     for key in ("cvssMetricV31", "cvssMetricV30"):
         ms = c.get("metrics", {}).get(key)
         if ms:
             cv = (next((x for x in ms if x.get("type") == "Primary"), ms[0]))["cvssData"]
             break
-    if not cv or c.get("vulnStatus") == "Rejected":
+    if c.get("vulnStatus") == "Rejected":
         return None
+    missing_cvss = cv is None
+    if cv is None:
+        cv = dict.fromkeys(("attackVector", "attackComplexity", "privilegesRequired", "userInteraction", "scope",
+                            "confidentialityImpact", "integrityImpact", "availabilityImpact"), "UNKNOWN")
+        cv["baseScore"] = 5.0  # display/risk fallback only; publication predictor uses training median
     desc = next((d["value"] for d in c.get("descriptions", []) if d.get("lang") == "en"), "")
     cwe = 0
     for w in c.get("weaknesses", []):
@@ -119,7 +124,17 @@ def parse_cve(c):
             "ui": cv["userInteraction"], "s": cv["scope"], "c": cv["confidentialityImpact"],
             "i": cv["integrityImpact"], "a": cv["availabilityImpact"], "cwe": cwe,
             "refs": len(c.get("references", [])), "part": part, "vendor": vendor, "product": product,
-            "affected": sorted(affected)}
+            "affected": sorted(affected), "cvss_missing": missing_cvss}
+
+
+def backfill_complete(end=None):
+    """One-time resumable operational archive including CVEs excluded by the old CVSS-v3 filter."""
+    out = REAL / "nvd/complete"
+    out.mkdir(parents=True, exist_ok=True)
+    for a, b in nvd_windows(START, end or datetime.now(timezone.utc).date()):
+        path = out / f"{a}_{b}.jsonl"
+        if not path.exists():
+            save_window(path, a, b)
 
 
 def atomic_write(path, data):
@@ -147,8 +162,7 @@ def fetch_window(a, b, modified=False):
         for v in page["vulnerabilities"]:
             c = v["cve"]
             record = parse_cve(c)
-            if record or modified:
-                rows.append({**(record or {"id": c["id"], "removed": True}), "modified": c["lastModified"]})
+            rows.append({**(record or {"id": c["id"], "removed": True}), "modified": c["lastModified"]})
         idx += len(page["vulnerabilities"])
         time.sleep(SLEEP)
         if idx >= page["totalResults"]:

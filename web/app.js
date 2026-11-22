@@ -309,4 +309,17 @@ async function boot() {
   try { ST.meta = await api("/api/meta"); ST.dt = Math.round(ST.meta.downtime_default); updatePill(); }
   catch (e) { if (signInShown) return; $("#view").innerHTML = `<div class="card"><h2>Server not reachable</h2><p>${esc(e.message)}</p></div>`; return; }
   route();
+  const checkFreshness = async () => {
+    try {
+      const health = await api("/api/health");
+      let banner = document.querySelector("#refresh-warning");
+      const warnings = health.refresh?.warnings || [];
+      if (!warnings.length) { banner?.remove(); return; }
+      if (!banner) { banner = document.createElement("div"); banner.id = "refresh-warning"; banner.className = "card"; banner.setAttribute("role", "status"); document.body.prepend(banner); }
+      banner.textContent = warnings.join(" ");
+    } catch {}
+  };
+  checkFreshness();
+  window.clearInterval(window.refreshHealthTimer);
+  window.refreshHealthTimer = window.setInterval(checkFreshness, 60000);
 }

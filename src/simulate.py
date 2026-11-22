@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from common import load_config, ensure_dirs, dataset
 
-IMPACT = {"H": 0.56, "L": 0.22, "N": 0.0}
+IMPACT = {"H": 0.56, "L": 0.22, "N": 0.0, "unknown": 0.56}
 
 
 def patch_risk(sub, crit, ew):

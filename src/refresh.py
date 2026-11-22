@@ -37,12 +37,20 @@ def score_batch(df, bundle, embeddings):
 
 def rescore():
     ds, cfg = dataset("real"), load_config("real")
-    nvd = build_real.read_records(live=True)
+    all_records = build_real.read_records(operational=True, include_removed=True)
+    removed = all_records.loc[all_records.get("removed", pd.Series(False, index=all_records.index)).eq(True), "id"].tolist()
+    nvd = all_records[~all_records.id.isin(removed)].copy()
+    study_ids = pd.read_parquet(ds.raw, columns=["cve_id"]).cve_id
+    corrections = build_real.features(nvd[nvd.id.isin(study_ids)])
+    study = pd.read_parquet(ds.raw).set_index("cve_id")
+    compare = corrections.set_index("cve_id")
+    columns = [c for c in compare if c in study and c not in ("published",)]
+    changed = compare[columns].astype(str).ne(study.reindex(compare.index)[columns].astype(str)).any(axis=1)
+    corrections = corrections[corrections.cve_id.isin(changed.index[changed])]
     if not nvd.empty:
         # An NVD publication-date correction can cross the study boundary. The frozen
         # study retains ownership of its original IDs and their out-of-fold scores.
-        study_ids = pd.read_parquet(ds.raw, columns=["cve_id"]).cve_id
-        nvd = nvd[(nvd.published > "2024-12-31") & ~nvd.id.isin(study_ids)]
+        nvd = nvd[~nvd.id.isin(study_ids)]
     model_path = ds.proc / "model.joblib"
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     catalog = json.loads((build_real.REAL / "kev.json").read_text(encoding="utf-8"))
@@ -55,16 +63,22 @@ def rescore():
         train = pd.read_parquet(ds.raw, columns=["published", "cvss"])
         median = train.loc[train.published <= pd.Timestamp(cfg["data"]["train_end"]), "cvss"].median()
         df = attach_receipts(df, build_real.REAL / "receipts", median)
-        vectors = cached_vectors(df.pub_description, ds)
-        scored = pd.concat([score_batch(df.iloc[i:i + 4096], bundle, vectors[i:i + 4096])
+        vectors = cached_vectors(df.pub_description, ds) if bundle["planner"].uses_text else None
+        scored = pd.concat([score_batch(df.iloc[i:i + 4096], bundle, vectors[i:i + 4096] if vectors is not None else None)
                             for i in range(0, len(df), 4096)], ignore_index=True)
         ranges = build_real.version_ranges(nvd, df)
         cols = list(ranges.columns.drop("cve_id"))
         grouped = {cid: group[cols].to_dict("records") for cid, group in ranges.groupby("cve_id")}
         scored["affected"] = [grouped.get(cid, []) for cid in scored.cve_id]
+    from datetime import datetime, timezone
     scored.attrs.update(model_sha256=model_hash, kev_release=catalog["dateReleased"],
+                        refreshed_at=datetime.now(timezone.utc).isoformat(), removed_cves=removed,
                         epss_latest=snaps[-1].name[5:15] if snaps else None)
     target = ds.proc / "live_cves.parquet"
+    # Store corrections in the same atomic artifact, so readers cannot mix generations.
+    scored.attrs["study_corrections"] = corrections.assign(published=lambda d: d.published.astype(str)).to_dict("records")
+    old_nvd = all_records[all_records.id.isin(study_ids) & ~all_records.id.isin(removed)]
+    scored.attrs["study_ranges"] = build_real.version_ranges(old_nvd, study.reset_index()).to_dict("records")
     with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as tmp:
         path = Path(tmp.name)
     try:
@@ -78,8 +92,11 @@ def rescore():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retrain", action="store_true")
+    parser.add_argument("--backfill-complete", action="store_true", help="recover CVEs skipped by the old CVSS-v3 filter")
     args = parser.parse_args()
     ingest_real.main()
+    if args.backfill_complete:
+        ingest_real.backfill_complete()
     if not args.retrain and (build_real.REAL / "epss/epss_2024-12-01.csv.gz").exists():
         manifest = json.loads(dataset("real").manifest.read_text(encoding="utf-8"))
         if "2024-12-01" not in manifest["epss"].get("dates", []):
@@ -91,5 +108,13 @@ def main():
 
 
 if __name__ == "__main__":
+    from operations import write_status
     with ingest_real.refresh_lock():
-        main()
+        write_status("running")
+        try:
+            main()
+        except Exception as exc:
+            write_status("failed", error=type(exc).__name__)
+            raise
+        else:
+            write_status("success")

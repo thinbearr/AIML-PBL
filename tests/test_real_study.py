@@ -57,6 +57,7 @@ class RealStudyTest(unittest.TestCase):
         inv = SimpleNamespace(links=pd.DataFrame({"cve_id": [cid]}))
         with patch.multiple(server, DS=SimpleNamespace(name="real"), PLANNER=pm, MODEL=bundle, RAWDF=raw,
                             SCORED=scored, GROUPS=groups, TREE_EXPLAINER=server.TreeAttribution(pm, bg),
+                            OPERATIONAL=scored, STACK_BACKGROUND=server.model_mod.stack_features(pm.raw(bg), background),
                             EMB=(emb, pd.Series(np.arange(len(ids)), index=ids))):
             detail = server.api_cve({"id": [cid]}, inv)
         self.assertEqual(detail["model_name"], pm.name)
@@ -77,6 +78,8 @@ class RealStudyTest(unittest.TestCase):
         self.assertEqual(detail["score_source"], "out_of_fold")
         self.assertEqual(detail["p_exploit"], row.p_exploit)
         self.assertTrue(detail["contrib"])
+        explanation = detail["stack_explanation"]
+        self.assertAlmostEqual(explanation["baseline"]+sum(c["delta"] for c in explanation["contrib"]), explanation["output"])
         upload = c.ok("/api/upload", {"csv": "host,software,os_build\nsrv,Windows Server 2019,KB5034127\n"})
         self.assertEqual(upload["report"]["matching"]["versioned"], 1)
         self.assertGreater(upload["report"]["instances"], 0)

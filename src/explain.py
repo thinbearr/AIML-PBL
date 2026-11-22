@@ -2,6 +2,39 @@
 import numpy as np
 
 
+def explain_stacker(stacker, inputs, background):
+    """Exact interventional Shapley values of the three-input logistic stacker.
+
+    This explains the final probability at the meta-model level. Base-tree SHAP remains
+    separate: composing TreeSHAP through the nonlinear stacker would not be exact SHAP.
+    """
+    import math
+    row = np.asarray(inputs, float).reshape(3)
+    bg = np.asarray(background, float).reshape(-1, 3)
+    values = {}
+    for mask in range(8):
+        mixed = bg.copy()
+        for j in range(3):
+            if mask & (1 << j):
+                mixed[:, j] = row[j]
+        values[mask] = float(stacker.predict_proba(mixed)[:, 1].mean())
+    deltas = []
+    for j in range(3):
+        total = 0.0
+        for mask in range(8):
+            if mask & (1 << j):
+                continue
+            size = mask.bit_count()
+            weight = math.factorial(size) * math.factorial(2-size) / math.factorial(3)
+            total += weight * (values[mask | (1 << j)] - values[mask])
+        deltas.append(total)
+    return {"method": "Exact interventional Shapley for EPSS stacker", "units": "probability",
+            "baseline": values[0], "output": values[7],
+            "contrib": [{"group": g, "delta": float(d)} for g, d in zip(
+                ("Base classifier log odds", "EPSS percentile", "EPSS availability"), deltas)],
+            "scope": "Three stacker inputs; base-classifier feature groups are explained separately."}
+
+
 class TreeAttribution:
     def __init__(self, pm, background=None):
         import shap

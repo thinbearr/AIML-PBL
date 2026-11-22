@@ -53,6 +53,7 @@ def main(argv=None):
     c = sub.add_parser("backup")
     c.add_argument("directory")
     c.add_argument("--keep", type=int, default=14)
+    sub.add_parser("verify-backup").add_argument("directory")
     args = p.parse_args(argv)
 
     store = InventoryStore(Path(args.db))
@@ -84,6 +85,10 @@ def main(argv=None):
                 print(f"{m['username']:24} {m['role']}")
         elif args.cmd == "backup":
             print(store.backup(args.directory, args.keep))
+        elif args.cmd == "verify-backup":
+            import json
+            from operations import restore_rehearsal
+            print(json.dumps(restore_rehearsal(Path(args.db), Path(args.directory)), indent=2))
     except ValueError as exc:
         sys.exit(str(exc))
 

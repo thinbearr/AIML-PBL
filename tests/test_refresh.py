@@ -43,7 +43,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_initial_receipt_excludes_enrichment(self):
         pub = receipt_features([("Description", "Original"), ("Reference", "url"),
-                                ("CVSS V3.1", "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")], 6.5)
+                                ("CVSS V3.1", "Example CNA AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")], 6.5)
         self.assertEqual((pub["cvss"], pub["n_refs"], pub["product"]), (9.8, 1, "unknown"))
         df = pd.DataFrame({"product": ["enriched"], "pub_product": ["unknown"]})
         self.assertEqual(predictors(df)["product"][0], "unknown")

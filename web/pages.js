@@ -202,6 +202,10 @@ PAGES.cves.render = async v => {
       <p class="caption">Signed differences from the observed model score, grouped by feature family.</p>${c.stacked_with_epss ? `<div class="callout mt small">The planner's p_exploit combines this base score with EPSS: ${c.stacked_with_epss.epss_known ? `EPSS percentile at decision time <b>${nf(c.stacked_with_epss.epss_percentile * 100, 1)}</b>` : "no EPSS score existed within 31 days of publication"}.</div>` : ""}<div class="callout acc mt small">Appears on <b>${c.instances}</b> host${c.instances === 1 ? "" : "s"} in the current ${ST.meta.source === "upload" ? "uploaded inventory" : "simulated network"}.</div>
       <div class="callout mt small" id="c-hind">${ST.hindsight ? (c.label == null ? "Not yet observable" : c.label ? `<b>Hindsight:</b> this CVE <b>was added to KEV</b> on ${c.kev_date}.` : `<b>Hindsight:</b> not added to KEV within the label window.`) : `Outcome hidden (backtest honesty). <a href="#" id="c-rev">Reveal</a>`}</div></div>`;
     const rv = $("#c-rev"); if (rv) rv.onclick = e => { e.preventDefault(); ST.hindsight = true; select(id); };
+    if (c.stack_explanation) {
+      const s = c.stack_explanation;
+      $("#c-detail .card").insertAdjacentHTML("beforeend", `<h3>Final probability: EPSS stacker</h3><p class="sub">Exact Shapley contributions for the three stacker inputs. Baseline ${nf(s.baseline,5)} plus contributions equals ${nf(s.output,5)}. Stored score difference: ${nf(s.stored_score_difference,5)}.</p><ul>${s.contrib.map(x=>`<li>${esc(x.group)}: ${x.delta>=0?"+":""}${nf(x.delta,5)}</li>`).join("")}</ul>`);
+    }
   };
   $("#c-q").oninput = debounce(() => { page = 0; load(); }, 250);
   $$("#c-sort .chip").forEach(ch => ch.onclick = () => { sort = ch.dataset.s; page = 0; $$("#c-sort .chip").forEach(x => x.classList.toggle("on", x === ch)); load(); });

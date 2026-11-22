@@ -65,15 +65,16 @@ def ptype_of(product, part):
     return "os" if part == "o" else "network" if part == "h" else "app"
 
 
-def read_records(live=False):
+def read_records(live=False, operational=False, include_removed=False):
     files = sorted((REAL / "nvd").glob("*.jsonl"))
-    if live:
+    if live or operational:
+        files += sorted((REAL / "nvd/complete").glob("*.jsonl"))
         files += sorted((REAL / "nvd/changes").glob("*.jsonl"))
     records = {}
     for path in files:
-        if live and path.parent.name != "changes" and path.stem <= "2024-12-31":
+        if live and not operational and path.parent.name == "nvd" and path.stem <= "2024-12-31":
             continue
-        if not live and path.stem > "2024-12-31":
+        if not live and not operational and path.stem > "2024-12-31":
             continue
         with path.open(encoding="utf-8") as stream:
             for line in stream:
@@ -81,7 +82,7 @@ def read_records(live=False):
                 old = records.get(row["id"])
                 if old is None or row.get("modified", "") >= old.get("modified", ""):
                     records[row["id"]] = row
-    return pd.DataFrame([r for r in records.values() if not r.get("removed")])
+    return pd.DataFrame([r for r in records.values() if include_removed or not r.get("removed")])
 
 
 def label_outcomes(df, kev_j, cfg):
@@ -110,9 +111,11 @@ def features(nvd):
         "ui": nvd.ui.map(LET["ui"]), "scope": nvd.s.map(LET["s"]), "c": nvd.c.map(LET["cia"]), "i": nvd.i.map(LET["cia"]),
         "a": nvd.a.map(LET["cia"]), "cvss": nvd.cvss.astype(float), "cwe": nvd.cwe.astype(int), "n_refs": nvd.refs.astype(int),
         "description": nvd.desc,
+        "cvss_missing": nvd.get("cvss_missing", False),
     })
     df["ptype"] = [ptype_of(p, pt) for p, pt in zip(df["product"], nvd.part)]
-    df = df.dropna(subset=["av", "ac", "pr", "ui", "scope", "c", "i", "a"])
+    cats = ["av", "ac", "pr", "ui", "scope", "c", "i", "a"]
+    df[cats] = df[cats].fillna("unknown")
     return df
 
 
