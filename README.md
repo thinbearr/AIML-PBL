@@ -475,9 +475,20 @@ python server.py 8443 --team --host 0.0.0.0 --certfile cert.pem --keyfile key.pe
 * `--team` on a non-loopback address refuses to start without `--certfile/--keyfile` (TLS 1.2+, HSTS, `Secure`
   cookies). Use a certificate from your organisation's CA, or a reverse proxy that terminates TLS.
 * Owners manage members from the "Members" button or `POST /api/workspaces/members`. A workspace always keeps an owner.
+* Team owners can `POST /api/workspaces/members/reset-password` with a JSON object containing `username` and
+  `password` (at least 10 characters). The target must be in the active workspace. Account passwords apply across
+  workspaces, so resetting another member requires ownership of every workspace they belong to. Successful resets
+  revoke all of the target's sessions in the same SQLite transaction. An administrator can reset shared accounts
+  using `python manage.py set-password USER`.
 * **Backups:** `--backup-dir` writes a consistent online copy (SQLite backup API) at startup and every
   `--backup-hours` (default 24), keeping `--backup-keep` copies (default 14). `python manage.py backup DIR` does the
-  same on demand. To restore, stop the server and copy a backup over the database file.
+  same on demand. Backups contain account hashes, sessions and inventory recipes. Protect the backup directory
+  with the same access controls as the database.
+
+  For restore, stop all processes using the target database. Preserve the old database and any matching journal,
+  WAL and SHM files together in a separate directory. Copy the selected backup to a clean path and start the
+  server with `--db PATH` and its usual team/TLS options. Verify `/api/health`, sign-in and a known workspace's
+  inventory before directing users back. The model and data files come from the matching Git/LFS revision.
 
 **Solver workers.** ILP and NSGA-II run in `--workers` processes (default 2). Identical concurrent requests share one
 solve. At most four waiting solves per worker are queued; beyond that the API answers 503 with `Retry-After`.
@@ -511,7 +522,7 @@ local and team mode, HTTPS with a generated certificate, importer and version un
    existing fitted model. Calibration on these new records needs a separate prospective evaluation.
 3. **Product coverage.** The simulator and unversioned matching know 40 products (9% of real CVEs). Findings uploads
    accept any NVD product, but effort estimates are per software type unless `effort_hours` is supplied.
-4. **Operations.** There is no self-service password reset or SSO; administrators use `manage.py`. A multi-server
+4. **Operations.** There is no self-service password reset or SSO; workspace owners use the reset API and administrators use `manage.py`. A multi-server
    deployment needs a shared database and job queue instead of one SQLite file.
 
 ## The demo site (tabs in the menu)

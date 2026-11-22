@@ -866,6 +866,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/workspaces/select" and post:
             store.select_workspace(ctx.session, uid, self.read_body().get("workspace"))
             return {"ok": True}
+        if path == "/api/workspaces/members/reset-password" and post:
+            ctx.need("owner")
+            body = self.read_body()
+            username, password = body.get("username"), body.get("password")
+            if not isinstance(username, str) or not isinstance(password, str):
+                raise ValueError("Send a username and a new password.")
+            store.reset_member_password(ctx.session, ctx.workspace, username, password)
+            return {"ok": True}
         if path == "/api/workspaces/members":
             ctx.need("viewer")
             if get:

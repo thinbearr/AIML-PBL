@@ -17,6 +17,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Synthetic study: `python run_pipeline.py`
 - Rerun exposure/effort sensitivity: `python src/evaluate.py --dataset real --sensitivity-only`.
 - Compare pooled vs recent-year EPSS calibration: `python src/validation.py --calibration`.
+- Team password resets: `POST /api/workspaces/members/reset-password` requires an owner. Admin fallback: `python manage.py set-password USER`.
 - Refresh live scores: `python src/refresh.py`, then restart the real server. `--retrain` rebuilds the fixed study first.
 - Re-download data: `python src/ingest_real.py` (NVD API key in the git-ignored `.env` as `NVD_API_KEY=...`)
 - CySecBERT embeddings: `python src/text_embed.py`; needs `pip install -r requirements-text.txt`; uses an NVIDIA GPU

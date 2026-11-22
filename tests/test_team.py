@@ -84,6 +84,28 @@ class TeamTest(unittest.TestCase):
         self.assertEqual(data["workspaces"][0]["name"], "Ops")
         return c
 
+    def test_owner_password_reset(self):
+        path = "/api/workspaces/members/reset-password"
+        username, original = "reset-fixture", "original-reset-value"
+        manage(self.db, "add-user", username, "--password-stdin", stdin=original + "\n")
+        self.addCleanup(manage, self.db, "delete-user", username)
+        manage(self.db, "set-member", "Ops", username, "editor")
+        body = {"username": username, "password": "temporary-reset-value"}
+        alice, bob = self.login("alice"), self.login("bob")
+        target = Client(self.base)
+        target.ok("/api/login", {"username": username, "password": original})
+        self.assertEqual(Client(self.base).call(path, body)[0], 401)
+        self.assertEqual(bob.call(path, body)[0], 403)
+        self.assertEqual(target.call(path, body)[0], 403)
+        self.assertEqual(alice.call(path, dict(body, username="unrelated"))[0], 403)
+        self.assertEqual(alice.call(path, dict(body, password="short"))[0], 400)
+        alice.ok(path, body)
+        self.assertEqual(target.call("/api/meta")[0], 401)
+        self.assertEqual(target.call("/api/login", {"username": username, "password": original})[0], 401)
+        target.ok("/api/login", body)
+        manage(self.db, "create-workspace", "Private identity test", "--owner", username)
+        self.assertEqual(alice.call(path, body)[0], 403)
+
     def test_roles_sharing_and_jobs(self):
         anon = Client(self.base)
         self.assertEqual(anon.ok("/api/session"), {"team": True, "user": None})

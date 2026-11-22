@@ -142,13 +142,39 @@ class InventoryStore:
             except sqlite3.IntegrityError:
                 raise ValueError(f"User {username!r} already exists.") from None
 
-    def set_password(self, username, password):
-        if len(password) < 10:
+    @staticmethod
+    def _change_password(db, uid, password):
+        if not isinstance(password, str) or len(password) < 10:
             raise ValueError("Passwords need at least 10 characters.")
+        db.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(password), uid))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+
+    def set_password(self, username, password):
         with self.connect() as db:
-            uid = self._user_id(db, username)
-            db.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(password), uid))
-            db.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))   # sign out everywhere
+            self._change_password(db, self._user_id(db, username), password)
+
+    def reset_member_password(self, session, workspace, username, password):
+        """Workspace owners can reset an account only within their authority across its memberships."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor = db.execute(
+                "SELECT s.user_id FROM sessions s JOIN members m ON m.user_id=s.user_id AND m.workspace=s.workspace "
+                "WHERE s.digest=? AND s.workspace=? AND s.expires>? AND m.role='owner'",
+                (token_digest(session), workspace, time.time())).fetchone()
+            if not actor:
+                raise Forbidden("An active workspace owner session is required.")
+            target = db.execute("SELECT u.id FROM users u JOIN members m ON m.user_id=u.id "
+                                "WHERE m.workspace=? AND u.username=?", (workspace, username)).fetchone()
+            if not target:
+                raise Forbidden("The account must be a member of this workspace.")
+            if target != actor:
+                outside = db.execute(
+                    "SELECT 1 FROM members target WHERE target.user_id=? AND NOT EXISTS "
+                    "(SELECT 1 FROM members owner WHERE owner.workspace=target.workspace "
+                    "AND owner.user_id=? AND owner.role='owner') LIMIT 1", (target[0], actor[0])).fetchone()
+                if outside:
+                    raise Forbidden("An administrator must reset this shared account.")
+            self._change_password(db, target[0], password)
 
     def delete_user(self, username):
         with self.connect() as db:
