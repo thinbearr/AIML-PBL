@@ -19,7 +19,7 @@ Teams patch by CVSS severity, but CVSS barely predicts which vulnerabilities get
 where random is ~0.005). The project:
 
 1. **Predicts** P(a CVE is added to the CISA KEV catalog within 365 days of publication), from information available
-   when the CVE is published (CVSS vector, CWE, vendor/product, description) plus EPSS as it was known then.
+   when the CVE is published (CVSS vector, CWE, vendor/product, description) plus EPSS within 31 days. **Validity caveat:** the frozen historical study uses enriched NVD records; original publication fields are used for live scoring. These distributions differ substantially (see the later-period check below).
 2. **Translates** that into risk: a patch = update product P on host H. Its benefit is
    `criticality × exposure weight × P(at least one of its CVEs is exploited)`, each CVE weighted by C/I/A impact. Its
    cost is effort hours plus a downtime penalty.
@@ -34,7 +34,7 @@ where random is ~0.005). The project:
 | Piece | Current choice |
 |---|---|
 | Served study | `real` (`start.bat`, or `python server.py --dataset real`) |
-| Planner probability (real) | **XGBoost** on 146 publication-time features, **stacked with the EPSS percentile** by a 3-parameter logistic regression → test PR-AUC **0.314** |
+| Planner probability (real) | **XGBoost** on 146 historical NVD features, **stacked with the EPSS percentile** by a 3-parameter logistic regression → test PR-AUC **0.314** |
 | How XGBoost was chosen | Rolling temporal validation: best mean PR-AUC over 2022 and 2023 (never the 2024 test year) |
 | CySecBERT | Trained and evaluated; RF + CySecBERT is the **best model on 2024** (0.206 alone, 0.408 stacked with EPSS) but is **not** the planner, because selection does not look at the test year. See *Open decisions* |
 | Planner probability (synthetic) | Logistic regression (calibrated), chosen by the same rule |
@@ -310,16 +310,18 @@ receipt fields use unknown categories, empty text, zero references or the traini
 product frequencies use unknown when publication CPEs are unavailable. Current NVD mappings serve inventory matching.
 Live EPSS uses the latest snapshot if it falls within 31 days after publication, otherwise the first eligible historical
 snapshot. Historical study features were extracted from downloaded NVD records and may include retrospective enrichment.
-The reported metrics therefore describe the frozen historical study. Models score the project's CVSS-v3 corpus.
+The reported metrics therefore describe the frozen historical study. Operational scoring now includes CVEs without CVSS v3; missing-value policy is documented below.
 
 | Bundled operational refresh | CVEs | KEV follow-up |
 |---|---:|---|
-| Published 2025-01-01 through 2026-11-21 UTC | 137,336 | KEV release 2026-11-20 |
-| Mature post-study | 40,160 | 167 positives |
-| Unlabelled | 97,176 | Outcomes pending |
+| Operational rows outside the frozen study, through 2026-11-22 | 150,888 | KEV release 2026-11-20 |
+| Mature operational | 42,327 | 167 positives |
+| Unlabelled | 108,561 | Outcomes pending |
 
-The latest EPSS snapshot is 2026-11-21. All 137,336 rows have a planner probability and a publication description.
-The 116,369 historical study CVEs remain available, giving **253,705** scored CVEs in the real server.
+The latest EPSS snapshot is 2026-11-22. All 150,888 operational rows have a planner probability;
+150,876 have a nonempty original receipt description. Recovered older CVEs
+outside the frozen study are included with explicit missing-value fallbacks. The 116,369 historical study rows
+remain available, giving **267,257** scored CVEs in the real server.
 `/api/health` reports the loaded operational snapshot.
 
 In **Windows Task Scheduler**, create a daily task. Set **Program/script** to the absolute path printed by
@@ -571,5 +573,108 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
 gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanations use grouped TreeSHAP for XGBoost and random forests, with group occlusion for other classifiers; charts are hand-written SVG (no Plotly/Streamlit).
 
-Verification on Windows/Python 3.12 passed all 30 tests, including real-study HTTP routes, a real CySecBERT
+The preceding implementation passed 30 tests; the follow-up implementation passes 39 tests, including real-study HTTP routes, a real CySecBERT
 forest explanation, unknown-outcome uploads, Windows build matching and owner password resets.
+
+
+## Follow-up implementation and evidence (22 November 2026)
+
+The following work was added after the original 2024 results were inspected. No replacement model was selected
+from either the 2024 test or the later-period scores. The protocol in
+[publication-study-protocol.json](docs/publication-study-protocol.json) was committed before its first scoring run.
+
+### Publication-time reconstruction: implemented workflow, archive blocker
+
+`python src/publication_study.py --download` downloads historical initial-receipt events, audits coverage and
+builds an isolated study. The NVD history endpoint returned **no initial receipts for the 2020?2022 training period**,
+16.0% coverage in 2023 and 100% in 2024. See `data/raw/publication_manifest.json`. Training therefore stops explicitly.
+A verified archive of original records is still needed; enriched records cannot fill that gap honestly.
+This corrects earlier documentation's blanket description of the historical features as publication-time values.
+
+`python src/publication_study.py --later-only` evaluates the frozen planner on **2025-01-01 through 2025-10-31**,
+using original receipt predictors and historical EPSS within 31 days. All 365-day windows are observable against
+KEV release 2026-11-20. This is a report-only test, not a model-selection fold.
+
+39,639 CVEs, 158 positives; receipt coverage 100.0%.
+
+| Later-period model | PR-AUC (95% CVE interval) | Brier |
+|---|---|---|
+| Frozen XGBoost + EPSS | 0.019 [0.013, 0.036] | 0.003994 |
+| EPSS baseline | 0.271 [0.205, 0.352] | 0.003456 |
+
+The later test exposes a combined temporal and input-distribution shift. It does not isolate a causal explanation.
+During verification after preliminary scoring, provider-prefixed CVSS vectors and the legacy model's missing-CVSS
+median were corrected, and the operational archive was backfilled for CVEs previously excluded by the CVSS-v3 filter.
+Those are disclosed data/parser corrections, not tuning choices. Results are in `results/publication/later_period.json`.
+The entire 2025 calendar year is not yet observable; the declared window intentionally ends in October.
+
+### Uncertainty and training-score correction
+
+`python -c "import sys; sys.path.insert(0,'src'); import uncertainty; uncertainty.frozen_study()"` writes paired
+CVE and inventory intervals. There are 2,000 bootstrap replicates, seed 42. CVE sampling is stratified with fixed
+class counts and shared row draws across models. It holds the fitted models fixed and does not account for vendor
+correlation or future shifts. Inventory intervals instead resample network seeds with CVEs fixed.
+
+- 2024 planner AP: **0.314**, 95% interval **[0.238, 0.396]**.
+- Paired AP gap versus EPSS: **+0.049**, interval **[-0.036, +0.136]**; the point advantage is uncertain.
+- ML + ILP exposure-coverage gaps at 10/20/30% budgets: **+9.3 [8.8, 9.7]**, **+4.0 [3.6, 4.4]**,
+  **-1.5 [-1.9, -1.1]** percentage points, conditional on the fixed test CVEs.
+
+Training-row scores now fit vocabulary, frequencies, missing-value median, scaling and optional PCA inside each OOF
+fold. `python src/repair_oof.py` repairs the selected planner's stored training probabilities and reruns simulate and
+evaluate. The deployed fitted model and held-out 2024 scores are unchanged. These retrospective cross-fitted scores
+still use a calibrator fitted on later validation data; they are not causal historical deployment scores.
+
+### Operational catalogue and explanations
+
+The downloader retains non-rejected CVEs without CVSS v3. Run `python src/refresh.py --backfill-complete` once to
+recover records omitted by the old filter; completed windows are cached. Missing publication numeric CVSS uses the
+training median; categories stay unknown. Display CVSS fallback is 5.0 and unknown impact uses maximum impact weight;
+neither is an observed score. API responses include `cvss_missing`.
+
+Current product/range corrections and withdrawals affect uploaded inventories while frozen study rows and probabilities
+remain available for reproducible evaluation. Windows unresolved matches now include CVE IDs for vendor/scanner review.
+The API preserves grouped base TreeSHAP and adds `stack_explanation`: exact interventional Shapley values for the
+three logistic-stacker inputs, in final probability units. Base feature explanations and nonlinear stacker explanations
+are distinct. Stored training scores are explicitly distinguished from full fitted-model explanations.
+
+### Scheduled operation and recovery
+
+- `powershell -ExecutionPolicy Bypass -File scripts/install_refresh_task.ps1` installs a daily **03:00** task with
+  missed-run catchup, no overlap, and a six-hour limit. It runs while the current Windows user is signed in, through
+  pythonw when available. It was installed and verified Ready on this checkout. Add `-Remove` to uninstall.
+- `python serve.py 8000 --dataset real --no-browser` supervises the server and reloads it after an atomic live-catalogue
+  update. `start.bat` uses this supervisor. A reconnect may be needed for an in-flight request at restart.
+- `data/local/refresh_status.json` records running/success/failure. `/api/health` and the website show stale (>48 hours)
+  and failed-refresh indicators. They are local/dashboard alerts; no email delivery is configured.
+- `python manage.py verify-backup data/local/backups` backs up the live SQLite database, restores to an isolated
+  temporary file, checks integrity/foreign keys and compares all table contents. The rehearsal passed without
+  overwriting production. Existing backup/restore instructions below still apply.
+
+### Real pilot workflow (data deferred by the team)
+
+```
+python src/pilot.py plan data/local/pilot_inventory.csv --output data/local/pilot-001 --budget-hours 20 --downtime-hours 4
+# Fill the generated outcomes.csv with measured success/failed/skipped status, effort, downtime and notes.
+python src/pilot.py report data/local/pilot-001
+```
+
+The frozen plan records input/model/catalogue hashes, matching assumptions and both ML/EPSS ILP plans. Budget units
+are the existing effort-plus-downtime-penalty cost convention; downtime is also constrained separately. Outcome reports
+include pending observations, estimation errors and budget overruns. Use a new output directory for each pilot.
+No patch is installed by this CLI. No real-world savings, scanner-verified closure or causal baseline advantage is
+claimed without measured pilot evidence. The user chose to supply pilot data later.
+
+### Report, slides and viva
+
+Conventional [final report](docs/final_report.pdf), [slides](docs/presentation.pdf), editable HTML versions in `docs/`,
+and [viva preparation](docs/viva.md) describe the implemented system, synopsis deviations and negative findings.
+Regenerate with `python scripts/build_report.py` after final evidence changes (optional `requirements-report.txt`).
+The Spaces slide editor failed before saving content; local PDF slides and editable HTML are supplied instead.
+The website's evidence page and `/api/model` expose the same intervals and later-period regression.
+
+Remaining evidence gaps: verified historical publication records; real pilot observations when supplied; usable vendor
+bounds for unresolved Windows CVEs; dependence-aware and retraining uncertainty. Startup/GA latency targets from the
+synopsis are not newly certified by these experiments.
+
+Final follow-up verification: 39 tests pass; JavaScript syntax checks pass; supervised reload, fresh health, pilot fixture reconciliation and isolated SQLite restore were verified. The pilot fixture is local test data, not a real pilot.

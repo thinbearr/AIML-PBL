@@ -10,15 +10,16 @@ PROC = ROOT / "data" / "processed"
 RES = ROOT / "results"
 
 # Each dataset has its own versioned artifact set so real-data results never overwrite the synthetic study.
-DATASETS = ("synthetic", "real")
-LABELS = {"synthetic": "SYNTHETIC (prototype)", "real": "REAL (NVD + CISA KEV + EPSS)"}
+DATASETS = ("synthetic", "real", "publication")
+LABELS = {"synthetic": "SYNTHETIC (prototype)", "real": "REAL (NVD + CISA KEV + EPSS)",
+          "publication": "PUBLICATION (original NVD receipts)"}
 
 
 def load_config(name=None):
     """The study configuration; for the real dataset its date splits come from the `real:` section."""
     with open(ROOT / "config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    if (name or os.environ.get("TRIAGE_DATASET")) == "real":
+    if (name or os.environ.get("TRIAGE_DATASET")) in ("real", "publication"):
         cfg["data"].update({k: cfg["real"][k] for k in ("train_end", "val_end")})
         cfg["data"]["start"] = cfg["real"]["observable_from"]
         cfg["model"]["epss_feature"] = cfg["real"].get("epss_feature", False)
@@ -37,8 +38,8 @@ def dataset(name=None):
     return SimpleNamespace(
         name=name, label=LABELS[name],
         raw=RAW / f"cves_{name}.parquet",
-        affected=RAW / "cve_affected_real.parquet" if name == "real" else None,
-        manifest=RAW / "real_manifest.json" if name == "real" else None,
+        affected=RAW / "cve_affected_real.parquet" if name in ("real", "publication") else None,
+        manifest=RAW / f"{name}_manifest.json" if name in ("real", "publication") else None,
         proc=PROC / sub, res=RES / sub)
 
 

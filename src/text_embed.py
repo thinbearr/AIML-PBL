@@ -91,9 +91,10 @@ def cached_vectors(descriptions, ds):
         conn.close()
 
 
-def main():
-    ds = dataset("real")
-    df = pd.read_parquet(ds.raw, columns=["cve_id", "description"])
+def main(name="real"):
+    from publication import predictors
+    ds = dataset(name)
+    df = predictors(pd.read_parquet(ds.raw))
     limit = int(os.environ.get("EMBED_LIMIT", "0"))
     if limit:
         import torch
@@ -107,12 +108,16 @@ def main():
         return
     final, final_ids = ds.proc / "desc_embeddings.npy", ds.proc / "desc_embedding_ids.npy"
     ids = df.cve_id.to_numpy().astype(str)
-    if final.exists() and final_ids.exists() and np.array_equal(np.load(final_ids), ids):
+    digest = hashlib.sha256("\n".join(df.description.fillna("")).encode()).hexdigest()
+    fingerprint = ds.proc / "desc_embeddings.sha256"
+    if (final.exists() and final_ids.exists() and np.array_equal(np.load(final_ids), ids)
+            and fingerprint.exists() and fingerprint.read_text() == digest):
         log(f"study embeddings available for {len(df):,} CVEs")
         return
-    vectors = cached_vectors(df.description, ds)
+    vectors = cached_vectors(df.description, dataset("real"))
     np.save(final, vectors)
     np.save(final_ids, ids)
+    fingerprint.write_text(digest)
 
 
 if __name__ == "__main__":

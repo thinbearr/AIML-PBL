@@ -13,6 +13,7 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 from sklearn.model_selection import StratifiedKFold
 from sklearn.tree import DecisionTreeClassifier, export_text
 from common import load_config, ensure_dirs, dataset
+from publication import predictors
 
 CAT = ["av", "ac", "pr", "ui", "scope", "c", "i", "a"]
 
@@ -33,16 +34,24 @@ class Featurizer:
         # EPSS at decision time (real data only): allowed as a feature because it is known when the patch decision
         # is made. Off for the synthetic study, where EPSS is a noisy copy of the hidden ground truth.
         self.use_epss = bool(m.get("epss_feature", False))
+        self.cvss_median = float(df.cvss.median()) if df.cvss.notna().any() else 5.0
         self.top_cwe = df["cwe"].value_counts().head(m["top_cwe"]).index.tolist()
         self.vendor_f = df["vendor"].value_counts(normalize=True).to_dict()
         self.prod_f = df["product"].value_counts(normalize=True).to_dict()
-        self.tfidf = TfidfVectorizer(max_features=m["tfidf_terms"], stop_words="english").fit(df["description"])
+        texts = df["description"].fillna("")
+        self.tfidf = TfidfVectorizer(max_features=m["tfidf_terms"], stop_words="english")
+        try:
+            self.tfidf.fit(texts)
+        except ValueError as exc:
+            if "empty vocabulary" not in str(exc):
+                raise
+            self.tfidf.fit(["missingdescription"])
         self.cols = list(self.transform(df).columns)
         return self
 
     def transform(self, df):
         parts = [pd.get_dummies(df[CAT].astype(str), dtype=float).reset_index(drop=True)]
-        extra = {"cvss": df["cvss"].to_numpy(), "vendor_freq": df["vendor"].map(self.vendor_f).fillna(0).to_numpy(),
+        extra = {"cvss": df["cvss"].fillna(getattr(self, "cvss_median", 5.0)).to_numpy(), "vendor_freq": df["vendor"].map(self.vendor_f).fillna(0).to_numpy(),
                  "product_freq": df["product"].map(self.prod_f).fillna(0).to_numpy(), "n_refs": df["n_refs"].to_numpy()}
         if getattr(self, "use_epss", False):
             extra["epss"] = df["epss"].to_numpy(float)
@@ -152,6 +161,26 @@ def load_embeddings(ds, cve_ids):
     return np.asarray(emb[pos.loc[list(cve_ids)].to_numpy()], np.float32)
 
 
+def fold_local_oof(df, y, cfg, estimator, key, embeddings=None, scaled=False):
+    """Fit vocabulary, frequencies, missing-value median and PCA on each training fold only."""
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import StandardScaler
+    out = np.empty(len(df))
+    for fit, pred in StratifiedKFold(5, shuffle=True, random_state=cfg["seed"]).split(df, y):
+        fz = Featurizer().fit(df.iloc[fit], cfg)
+        pca = (PCA(n_components=min(TEXT_PCS, len(fit), embeddings.shape[1]), random_state=cfg["seed"])
+               .fit(embeddings[fit])) if embeddings is not None else None
+        pm = PlannerModel(key, clone(estimator), pca)
+        a = pm.matrix(fz.transform(df.iloc[fit]), embeddings[fit] if pca else None)
+        b = pm.matrix(fz.transform(df.iloc[pred]), embeddings[pred] if pca else None)
+        if key.startswith("xgboost"):
+            pm.clf.set_params(scale_pos_weight=float((y[fit] == 0).sum() / max((y[fit] == 1).sum(), 1)))
+        pm.scaler = StandardScaler().fit(a) if scaled else None
+        pm.clf.fit(pm.scaler.transform(a) if scaled else a, y[fit])
+        out[pred] = pm.raw(b)
+    return out
+
+
 def main(name=None):
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import StandardScaler
@@ -162,10 +191,11 @@ def main(name=None):
     seed = cfg["seed"]
     mc = cfg["model"]
     df = pd.read_parquet(ds.raw)
+    feature_df = predictors(df)
     tr, va, te = split_masks(df, cfg)
     TR, VA, TE = tr.to_numpy(), va.to_numpy(), te.to_numpy()
-    fz = Featurizer().fit(df[tr], cfg)
-    X = fz.transform(df)
+    fz = Featurizer().fit(feature_df[tr], cfg)
+    X = fz.transform(feature_df)
     y = df["label"].to_numpy()
     ytr, yva, yte = y[TR], y[VA], y[TE]
     pos_weight = float((ytr == 0).sum() / max((ytr == 1).sum(), 1))
@@ -236,8 +266,8 @@ def main(name=None):
     end_a = end_b - pd.DateOffset(years=1)
     trA = (df["published"] <= end_a).to_numpy()
     vaA = ((df["published"] > end_a) & (df["published"] <= end_b)).to_numpy()
-    fzA = Featurizer().fit(df[trA], cfg)
-    XA = fzA.transform(df)
+    fzA = Featurizer().fit(feature_df[trA], cfg)
+    XA = fzA.transform(feature_df)
     XtA = None
     if emb is not None:
         pcaA = PCA(n_components=TEXT_PCS, random_state=seed).fit(emb[trA])
@@ -248,7 +278,7 @@ def main(name=None):
         sc = StandardScaler().fit(MA[trA]) if scaled0 else None
         tf = (lambda A: sc.transform(A)) if scaled0 else (lambda A: A)
         foldA = clone(est0)
-        if mc.get("stress_selection") and key.startswith("xgboost"):
+        if (mc.get("stress_selection") or ds.name == "publication") and key.startswith("xgboost"):
             foldA.set_params(scale_pos_weight=float((y[trA] == 0).sum() / (y[trA] == 1).sum()))
         foldA.fit(tf(MA[trA]), y[trA])
         rawA = foldA.predict_proba(tf(MA[vaA]))[:, 1]
@@ -271,13 +301,8 @@ def main(name=None):
     # Training-period CVEs get out-of-fold scores. In-sample scores are overconfident, and uploaded inventories with
     # old software versions attach training-period CVEs. Test-period scores are unchanged.
     tr_idx = np.flatnonzero(TR)
-    raw_oof = np.zeros(len(tr_idx))
-    for fit_idx, pred_idx in StratifiedKFold(5, shuffle=True, random_state=seed).split(tr_idx, ytr):
-        fit_rows, pred_rows = M.iloc[tr_idx[fit_idx]], M.iloc[tr_idx[pred_idx]]   # .iloc: rows, not columns
-        sc = StandardScaler().fit(fit_rows) if scaled else None
-        tf = (lambda A: sc.transform(A)) if scaled else (lambda A: A)
-        fold = clone(est).fit(tf(fit_rows), ytr[fit_idx])
-        raw_oof[pred_idx] = fold.predict_proba(tf(pred_rows))[:, 1]
+    raw_oof = fold_local_oof(feature_df[tr], ytr, cfg, est, best,
+                             emb[TR] if planner.uses_text else None, scaled)
     planner_raw = raws[best].copy()
     planner_raw[TR] = raw_oof
 
@@ -297,7 +322,7 @@ def main(name=None):
         "brier_calibrated": float(brier_score_loss(yte, p_plan[TE])), "threshold": thr,
         "expected_cost": expected_cost(yte, p_plan[TE], thr, mc["cost_fn"], mc["cost_fp"]),
         "base_model": best, "name": planner.name + (" + EPSS" if stacker else ""), "stacked_with_epss": bool(stacker),
-        "train_scores": "5-fold out-of-fold"}
+        "train_scores": "5-fold out-of-fold; all preprocessing fitted within each fold"}
     if stacker is not None:
         metrics["planner"]["coefficients"] = dict(zip(["model_logit", "epss_percentile", "epss_known"],
                                                       np.round(stacker.coef_[0], 4).tolist()))
@@ -346,6 +371,12 @@ def main(name=None):
     rel = pd.DataFrame({"p": pt, "y": yte}).groupby(bins, observed=True).mean().reset_index(drop=True)
     rel.columns = ["mean_predicted", "observed_rate"]
     rel.to_csv(RES / "calibration_curve.csv", index=False)
+    test_predictions = df.loc[te, ["cve_id", "label"]].copy()
+    for key, raw in raws.items():
+        test_predictions[key] = raw[TE]
+    test_predictions["planner"] = p_plan[TE]
+    test_predictions["epss"] = df.loc[te, "epss"]
+    test_predictions.to_csv(RES / "test_predictions.csv", index=False)
     json.dump(metrics, open(RES / "model_metrics.json", "w"), indent=2)
     joblib.dump({"featurizer": fz, "rf": rf, "dt": specs["decision_tree"][0], "iso": calibrators[best],
                  "planner": planner, "stack": stacker, "models": fitted},

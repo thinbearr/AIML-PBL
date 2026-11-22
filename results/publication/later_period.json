@@ -1,0 +1,65 @@
+{
+  "method": "paired stratified CVE bootstrap; conditional on observed class counts",
+  "seed": 42,
+  "replicates": 2000,
+  "reference": "epss",
+  "n": 39639,
+  "positives": 158,
+  "models": {
+    "epss": {
+      "pr_auc": 0.2713746146826291,
+      "brier": 0.0034561953269910952,
+      "pr_auc_ci95": [
+        0.20497495146025527,
+        0.35222703356812285
+      ],
+      "paired_ap_gap": 0.0,
+      "paired_ap_gap_ci95": [
+        0.0,
+        0.0
+      ]
+    },
+    "legacy_planner": {
+      "pr_auc": 0.0187987084328566,
+      "brier": 0.003994214070997888,
+      "pr_auc_ci95": [
+        0.012964732607792198,
+        0.03633582576971725
+      ],
+      "paired_ap_gap": -0.2525759062497725,
+      "paired_ap_gap_ci95": [
+        -0.3285394440574512,
+        -0.18623378098084503
+      ]
+    }
+  },
+  "limits": "Not training uncertainty or inventory uncertainty; CVEs may be correlated by vendor.",
+  "protocol": {
+    "declared_on": "2026-11-22",
+    "status": "declared before publication-study training and later-period scoring",
+    "disclosure": "Designed after inspecting 2024 results and operational 2025 cohort counts. Not a preregistered original study.",
+    "historical_cohort": "same CVE IDs and frozen labels as cves_real.parquet; original NVD receipt predictors only",
+    "train_end": "2022-12-31",
+    "validation_years": [
+      2022,
+      2023
+    ],
+    "historical_test_year": 2024,
+    "later_test_start": "2025-01-01",
+    "later_test_end": "2025-10-31",
+    "label_window_days": 365,
+    "selection": "existing candidate models; greatest mean validation average precision; stress OFF",
+    "calibration": "logistic EPSS stacker on 2023 only",
+    "missing_receipt": "retain row, unknown categorical values, empty description, training-fold median CVSS",
+    "epss": "first archived snapshot at or after publication within 31 days",
+    "uncertainty": "2000 paired stratified CVE bootstrap replicates, seed 42, percentile 95% intervals; inventory seed intervals reported separately",
+    "deployment": "do not replace the deployed model automatically",
+    "later_test_use": "report only; no model, threshold or hyperparameter selection"
+  },
+  "kev_release": "2026-11-20T17:48:39.1516Z",
+  "publication_model_available": false,
+  "receipt_coverage": 1.0,
+  "model_sha256": {
+    "legacy_planner": "51d2568a002d47f1f224beaf140ff40cb44116a66cc738fc3821fce3c359e26c"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "method": "paired bootstrap over inventory seeds, conditional on fixed CVEs and fitted model",
+  "replicates": 2000,
+  "seed": 42,
+  "budgets": [
+    {
+      "budget_frac": 0.1,
+      "mean_gap_points": 9.264747219352222,
+      "gap_ci95": [
+        8.784315653364732,
+        9.717783008699959
+      ],
+      "inventories": 20
+    },
+    {
+      "budget_frac": 0.2,
+      "mean_gap_points": 3.985830962232923,
+      "gap_ci95": [
+        3.6205761338440796,
+        4.396935634849904
+      ],
+      "inventories": 20
+    },
+    {
+      "budget_frac": 0.3,
+      "mean_gap_points": -1.4691966959999394,
+      "gap_ci95": [
+        -1.8687609951153825,
+        -1.0720876299015325
+      ],
+      "inventories": 20
+    }
+  ]
+}

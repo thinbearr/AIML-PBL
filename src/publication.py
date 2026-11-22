@@ -24,7 +24,7 @@ def receipt_features(fields, median_cvss):
             feature["cwe"] = int(cwe[4:])
             break
     for vector in values.get("cvss v3.1", []) + values.get("cvss v3", []) + values.get("cvss v3.0", []):
-        parts = dict(re.findall(r"(?:^|/)(AV|AC|PR|UI|S|C|I|A):([A-Z])", vector))
+        parts = dict(re.findall(r"(?:^|[/\s])(AV|AC|PR|UI|S|C|I|A):([A-Z])", vector))
         if len(parts) != 8:
             continue
         changed = parts["S"] == "C"
@@ -54,18 +54,25 @@ def attach_receipts(df, directory, median_cvss):
                 cid = event["id"]
                 if cid not in by_id or event["created"] < by_id[cid]["created"]:
                     by_id[cid] = event
-    fields = []
+    fields, sources = [], []
     for row in df.itertuples():
         receipt = by_id.get(row.cve_id)
         available = receipt and receipt["created"][:10] <= str(row.published.date())
         fields.append(receipt_features(receipt["fields"] if available else [], median_cvss))
-    return df.join(pd.DataFrame(fields, index=df.index).add_prefix("pub_"))
+        sources.append(receipt["created"] if available else None)
+    out = df.join(pd.DataFrame(fields, index=df.index).add_prefix("pub_"))
+    out["receipt_created"] = sources
+    out["publication_features"] = True
+    return out
 
 
 def predictors(df):
     """Overlay the publication columns for operational rows (legacy study rows have no overlay)."""
     out = df.copy()
+    pub_cols = [c for c in df if c.startswith("pub_")]
+    use = df.get("publication_features", df[pub_cols].notna().any(axis=1))
+    use = use.eq(True)
     for col in df:
         if col.startswith("pub_"):
-            out[col[4:]] = df[col].where(df[col].notna(), df[col[4:]])
+            out[col[4:]] = df[col[4:]].where(~use, df[col])
     return out

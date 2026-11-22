@@ -1,0 +1,14 @@
+{
+  "protocol_sha256": "a6310408545e002e553061617f543d2886ee0ca5b0504b2c78f58448209e6ce5",
+  "cohort": "frozen real-study IDs and labels",
+  "n": 116369,
+  "receipt_available": 44252,
+  "receipt_coverage_by_year": {
+    "2020": 0.0,
+    "2021": 0.0,
+    "2022": 0.0,
+    "2023": 0.16043727225403437,
+    "2024": 1.0
+  },
+  "missing_receipt_policy": "unknown fields, empty description, fold-local CVSS median"
+}
