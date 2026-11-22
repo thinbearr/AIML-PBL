@@ -55,7 +55,7 @@ PAGES.upload.render = async v => {
       lines.push(["ok", `✓ ${m.serviced_by_os_total} components are patched by their host's OS update (${pairs.map(([k, n]) => n > 1 ? `${k} ×${n}` : k).join(", ")})`]);
     }
     if (m.shared_cves) lines.push(["ok", `✓ ${m.shared_cves} CVEs shared by two products on one host, counted once`]);
-    lines.push(["ok", `✓ ${nf(rp.cves)} distinct CVEs · ${nf(rp.instances)} host–CVE instances, each scored by the ${real ? "forest + EPSS model" : "calibrated model"}`],
+    lines.push(["ok", `✓ ${nf(rp.cves)} distinct CVEs · ${nf(rp.instances)} host–CVE instances, each scored by the ${real ? "planner model with EPSS" : "calibrated model"}`],
       ["ok", `✓ built ${rp.patches} candidate patches · ${nf(rp.total_cost)} h total effort · measured effort on ${op.effort_given || 0} of ${op.items || rp.patches}`]);
     if ((rp.dropped_requirements || []).length) lines.push(["warn", `✗ ignored ${rp.dropped_requirements.length} prerequisites that name no patch on the same host`]);
     lines.push(["ok", "✓ planner, network view and optimizers now use this inventory"]);

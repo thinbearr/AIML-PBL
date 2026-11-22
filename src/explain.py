@@ -3,12 +3,15 @@ import numpy as np
 
 
 class TreeAttribution:
-    def __init__(self, pm):
+    def __init__(self, pm, background=None):
         import shap
         self.is_xgb = pm.key.startswith("xgboost")
         self.booster = None
         try:
-            self.explainer = shap.TreeExplainer(pm.clf)
+            if not self.is_xgb and background is not None:
+                self.explainer = shap.TreeExplainer(pm.clf, data=background, feature_perturbation="interventional")
+            else:
+                self.explainer = shap.TreeExplainer(pm.clf)
         except ValueError as exc:
             # SHAP 0.49 parses a scalar intercept. XGBoost >=3.1 stores a vector
             # intercept even for binary models. Its native exact TreeSHAP handles that format.

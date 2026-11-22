@@ -3,6 +3,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import joblib
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +38,30 @@ class RealStudyTest(unittest.TestCase):
                 break
         else:
             raise RuntimeError("Real server exited before announcing a port")
+
+    def test_cve_detail_with_real_text_planner(self):
+        import server
+        cid = "CVE-2021-44228"
+        bundle = joblib.load(PROC / "model.joblib")
+        pm = bundle["models"]["rf_bert"]
+        raw = pd.read_parquet(ROOT / "data/raw/cves_real.parquet", filters=[("cve_id", "=", cid)]).set_index("cve_id")
+        scored = pd.read_parquet(PROC / "scored_cves.parquet", filters=[("cve_id", "=", cid)])
+        ids = np.load(PROC / "desc_embedding_ids.npy")
+        emb = np.load(PROC / "desc_embeddings.npy", mmap_mode="r")
+        train = pd.read_parquet(ROOT / "data/raw/cves_real.parquet", filters=[("published", "<=", pd.Timestamp("2022-12-31"))])
+        background = train.sample(80, random_state=42)
+        positions = pd.Series(np.arange(len(ids)), index=ids)
+        bg = pm.matrix(bundle["featurizer"].transform(background), emb[positions.loc[background.cve_id].to_numpy()])
+        groups = {"Classic features": bundle["featurizer"].cols,
+                  "Description meaning (CySecBERT)": [f"bert_{i}" for i in range(pm.pca.n_components_)]}
+        inv = SimpleNamespace(links=pd.DataFrame({"cve_id": [cid]}))
+        with patch.multiple(server, DS=SimpleNamespace(name="real"), PLANNER=pm, MODEL=bundle, RAWDF=raw,
+                            SCORED=scored, GROUPS=groups, TREE_EXPLAINER=server.TreeAttribution(pm, bg),
+                            EMB=(emb, pd.Series(np.arange(len(ids)), index=ids))):
+            detail = server.api_cve({"id": [cid]}, inv)
+        self.assertEqual(detail["model_name"], pm.name)
+        self.assertIn("Description meaning (CySecBERT)", {g["group"] for g in detail["contrib"]})
+        self.assertAlmostEqual(detail["raw_score"], detail["shap"]["output"], places=5)
 
     def test_model_cve_and_versioned_upload(self):
         c = self.client

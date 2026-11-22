@@ -248,7 +248,8 @@ artifacts are never overwritten. Choices that differ from the synthetic study, a
 object includes the method, baseline, output, units and grouped contributions. The baseline plus all group deltas
 equals the base classifier's output (XGBoost log odds or forest positive-class probability). CySecBERT principal
 components form the “Description meaning (CySecBERT)” group for text models. The EPSS stacker acts afterward.
-SHAP 0.49.1 supports the project's NumPy pin. Its TreeExplainer reads forests directly. XGBoost 3.4's vector
+SHAP 0.49.1 supports the project's NumPy pin. Forest explanations use TreeExplainer with 80 sampled training rows as an interventional background.
+This avoids an additivity failure observed with the fitted CySecBERT forest under the path-dependent method. XGBoost 3.4's vector
 intercept needs XGBoost's native exact TreeSHAP implementation. Other classifier families retain group occlusion.
 
 ### Calibration history
@@ -299,7 +300,7 @@ The downloader resumes new publication windows, overlaps its last UTC day for NV
 withdrawals. It rechecks missing EPSS snapshots, downloads current daily snapshots and renews KEV after 24 hours.
 The local CySecBERT encoder embeds new publication descriptions. A content-keyed cache survives interrupted runs.
 The refresh atomically publishes `data/processed/real/live_cves.parquet` with scores, matching ranges and source
-dates. Restart the real server to load it. `--retrain` explicitly rebuilds the fixed study and runs its backtest first.
+dates. Restart the real server to load it. A real pipeline rebuild also rescores the operational catalogue when its raw cache exists. `--retrain` explicitly rebuilds the fixed study and runs its backtest first.
 
 CVEs published after December 2024 enter inventories and scanner uploads. A full 365 days of follow-up relative to
 the KEV release makes a post-study outcome observable. Younger rows carry a null label and the site displays
@@ -569,3 +570,6 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
 
 Deviations from the synopsis: ILP via `scipy.optimize.milp` (not PuLP); NSGA-II is hand-written (not pymoo);
 gradient boosting is scikit-learn's `HistGradientBoostingClassifier`, alongside XGBoost; per-CVE explanations use grouped TreeSHAP for XGBoost and random forests, with group occlusion for other classifiers; charts are hand-written SVG (no Plotly/Streamlit).
+
+Verification on Windows/Python 3.12 passed all 30 tests, including real-study HTTP routes, a real CySecBERT
+forest explanation, unknown-outcome uploads, Windows build matching and owner password resets.

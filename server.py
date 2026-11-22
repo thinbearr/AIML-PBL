@@ -113,7 +113,7 @@ def load_study(name=None):
         "EPSS inside the model": [c for c in cols if c in ("epss", "epss_known")],
     }
     GROUPS = {g: c for g, c in GROUPS.items() if c}
-    TREE_EXPLAINER = (TreeAttribution(PLANNER) if PLANNER.key in
+    TREE_EXPLAINER = (TreeAttribution(PLANNER, XBG) if PLANNER.key in
                       {"xgboost", "xgboost_bert", "random_forest", "rf_bert"} else None)
     RANGES = RangeIndex(affected) if affected is not None else None
 
