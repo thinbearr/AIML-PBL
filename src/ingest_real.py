@@ -193,13 +193,13 @@ def save_window(path, a, b, modified=False):
     log(f"NVD {path.name}: {len(rows)} records")
 
 
-def download_receipts(end=None):
+def download_receipts(end=None, start=None):
     """Archive initial NVD receipt events. Later enrichment may change every predictor."""
     end = end or datetime.now(timezone.utc).date()
     out = REAL / "receipts"
     out.mkdir(exist_ok=True)
     previous = [date.fromisoformat(p.stem.split("_")[1]) for p in out.glob("*_*.jsonl")]
-    start = max(previous, default=LEGACY_END + timedelta(days=1))
+    start = start or max(previous, default=LEGACY_END + timedelta(days=1))
     for a, b in nvd_windows(start, end):
         path = out / f"{a}_{b}.jsonl"
         if path.exists() and b < end:

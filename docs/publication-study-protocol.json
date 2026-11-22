@@ -1,0 +1,19 @@
+{
+  "declared_on": "2026-11-22",
+  "status": "declared before publication-study training and later-period scoring",
+  "disclosure": "Designed after inspecting 2024 results and operational 2025 cohort counts. Not a preregistered original study.",
+  "historical_cohort": "same CVE IDs and frozen labels as cves_real.parquet; original NVD receipt predictors only",
+  "train_end": "2022-12-31",
+  "validation_years": [2022, 2023],
+  "historical_test_year": 2024,
+  "later_test_start": "2025-01-01",
+  "later_test_end": "2025-10-31",
+  "label_window_days": 365,
+  "selection": "existing candidate models; greatest mean validation average precision; stress OFF",
+  "calibration": "logistic EPSS stacker on 2023 only",
+  "missing_receipt": "retain row, unknown categorical values, empty description, training-fold median CVSS",
+  "epss": "first archived snapshot at or after publication within 31 days",
+  "uncertainty": "2000 paired stratified CVE bootstrap replicates, seed 42, percentile 95% intervals; inventory seed intervals reported separately",
+  "deployment": "do not replace the deployed model automatically",
+  "later_test_use": "report only; no model, threshold or hyperparameter selection"
+}
