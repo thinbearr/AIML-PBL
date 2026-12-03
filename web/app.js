@@ -56,7 +56,7 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 
 /* ---------- shared UI blocks ---------- */
 function head(p) {
-  const page = PAGES[location.hash.slice(2).split("?")[0]] || PAGES.home;
+  const page = PAGES[window.HEADPAGE || location.hash.slice(2).split("?")[0]] || PAGES.home;
   const notes = {
     model:["Calibration","A calibrated probability can be compared with the observed exploitation rate."],
     network:["Exposure","The exposure weight represents a host’s position in the simulated network."],
@@ -190,12 +190,18 @@ function setInkCursors(mode) {
   style.setProperty("--probe", cursor(`<g fill="none" stroke="${edge}" stroke-width="3">${target}</g><g fill="none" stroke="${accent}" stroke-width="1.5">${target}</g>`, "14 14", "crosshair"));
 }
 
+function buildNav(part) {
+  ST.part = part;
+  const link = p => `<a class="nav" data-id="${p.id}" href="#/${part === "tool" ? "tool?s=" : ""}${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span><span class="t">${p.nav}</span></a>`;
+  const hid = NAV.filter(p => p.hidden && p.part === part);
+  $("#side").innerHTML = `<div class="navtrack"><div class="partswitch"><a class="nav ${part === "about" ? "on" : ""}" href="#/home"><span class="t">About the project</span></a><a class="nav ${part === "tool" ? "on" : ""}" href="#/tool"><span class="t">Use the tool</span></a></div><div class="navscroll" id="navscroll">` +
+    NAV.filter(p => !p.hidden && !p.virtual && p.part === part).map(link).join("") +
+    `<span class="nav-ink" id="navink" aria-hidden="true"></span></div>` +
+    (hid.length ? `<details class="appendices"><summary>More</summary><div class="dd">${hid.map(p => `<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span>${p.nav}</a>`).join("")}</div></details>` : "") + `</div>`;
+}
 function buildShell() {
   // The eight sections scroll sideways when they don't fit; Appendices sits outside the scroller so its dropdown is never clipped.
-  $("#side").innerHTML = `<div class="navtrack"><div class="navscroll" id="navscroll">` +
-    NAV.filter(p => !p.hidden).map(p => `<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span><span class="t">${p.nav}</span></a>`).join("") +
-    `<span class="nav-ink" id="navink" aria-hidden="true"></span></div>
-    <details class="appendices"><summary>Appendices</summary><div class="dd">${NAV.filter(p=>p.hidden).map(p=>`<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span>${p.nav}</a>`).join("")}</div></details></div>`;
+  buildNav(ST.part || "about");
   $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><span class="pill syn" id="datapill">Synthetic data</span><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
   const setMode = mode => {
     setInkCursors(mode);
@@ -245,9 +251,11 @@ let _routeToken = 0;
 async function route(force) {
   if (!ST.meta) return;
   const id = (location.hash.replace(/^#\//, "") || "intro").split("?")[0];
+  if (["upload", "planner", "proof", "impact", "evidence"].includes(id)) { location.replace("#/tool?s=" + id); return; }
   const page = PAGES[id] || PAGES.home, tok = ++_routeToken;
   TT.hide();
-  $$(".nav").forEach(n => n.classList.toggle("on", n.dataset.id === page.id)); closeDrawer(true);
+  if (page.part && page.part !== ST.part) buildNav(page.part);
+  $$(".nav[data-id]").forEach(n => n.classList.toggle("on", n.dataset.id === page.id)); closeDrawer(true);
   document.body.classList.toggle("is-intro", page.id === "intro");
   $(".appendices")?.removeAttribute("open");
   $(".appendices")?.classList.toggle("on", !!page.hidden);

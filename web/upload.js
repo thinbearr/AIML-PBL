@@ -60,6 +60,7 @@ PAGES.upload.render = async v => {
     if ((rp.dropped_requirements || []).length) lines.push(["warn", `✗ ignored ${rp.dropped_requirements.length} prerequisites that name no patch on the same host`]);
     lines.push(["ok", "✓ planner, network view and optimizers now use this inventory"]);
     await log(lines);
+    window.refreshToolPlanner?.();
     const howRows = [["Scanner findings", m.findings || 0, "CVE ids taken as-is"], ["Version-matched", m.versioned || 0, real ? "NVD CPE version ranges" : "—"],
       ["Assumed (no version)", m.assumed || 0, "all open CVEs of the product"], ["No known CVE", m.not_affected_total || 0, "installed version not affected"],
       ["Patched by the OS update", m.serviced_by_os_total || 0, "e.g. IIS on Windows"]];

@@ -52,7 +52,14 @@ PAGES.planner.render = async v => {
   const drawCompare = () => {
     const c = $("#cmp-body"); if (!c) return; const st = ST.strategies;
     const rows = (k, f) => st.map(s => ({ label: STRAT[s.strategy].name, value: s[k], color: STRAT[s.strategy].color, hi: s.strategy === ST.strategy }));
-    c.innerHTML = `<div class="grid ${ST.hindsight || ST.ext ? "g2" : ""}" style="gap:26px"><div><h3 style="font-size:18px">Modelled risk removed</h3><div id="cb1"></div></div>
+    const by = k => st.find(s => s.strategy === k), cov = k => by(k) && by(k).exposure_coverage_pct;
+    const verdict = ST.hindsight && cov("ml_ilp") != null && cov("cvss_sorted") != null ? (() => {
+      const m = cov("ml_ilp"), cv = cov("cvss_sorted"), ep = cov("epss_ilp"), pt = x => nf(x, 1);
+      const vs = (name, o) => o == null ? "" : `<tr><td>${name}</td><td class="num">${pt(o)}%</td><td class="num"><b>${m - o >= 0 ? "+" : "−"}${pt(Math.abs(m - o))} points</b></td></tr>`;
+      return `<div class="callout" style="margin-bottom:18px"><b>Does our model help on this inventory?</b> With the same patch hours, ML + ILP fixes <mark>${pt(m)}%</mark> of the exposures to CVEs that were really exploited later, against ${pt(cv)}% for CVSS-sorted${ep == null ? "" : ` and ${pt(ep)}% for EPSS + ILP`}.
+      <table class="tbl" style="margin-top:8px"><thead><tr><th>Compared with</th><th class="num">Later-exploited exposures fixed</th><th class="num">Our model's advantage</th></tr></thead><tbody>${vs("CVSS-sorted (today's practice)", cv)}${vs("EPSS + ILP (no model)", ep)}${vs("EPSS-sorted", cov("epss_sorted"))}${vs("Random", cov("random"))}</tbody></table></div>`;
+    })() : "";
+    c.innerHTML = verdict + `<div class="grid ${ST.hindsight || ST.ext ? "g2" : ""}" style="gap:26px"><div><h3 style="font-size:18px">Modelled risk removed</h3><div id="cb1"></div></div>
       ${ST.hindsight ? `<div><h3 style="font-size:18px">Exposures to later-exploited CVEs patched <span class="tag amb">hindsight</span></h3><div id="cb2"></div></div>` : ""}${ST.ext ? `<div><h3 style="font-size:18px">Attack-path-aware risk removed</h3><div id="cb3"></div></div>` : ""}</div>
       <p class="small mut" style="margin:10px 0 0">${ST.hindsight ? `Hindsight on: the right-hand chart is the backtest metric — the share of host/product exposures to a CVE that really entered KEV later which the plan fixes. Labels come from ${REAL() ? "the real CISA KEV catalog" : "the synthetic study"}.` : "The model's own view of risk. Turn on Hindsight to check it against what attackers actually exploited."}</p>`;
     BarChart($("#cb1"), { max: 100, fmt: v => pc(v, 1), rows: rows("risk_removed_pct") });

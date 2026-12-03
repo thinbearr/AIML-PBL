@@ -338,6 +338,50 @@ def api_strategies(q, inv):
     return summaries
 
 
+SWEEP_STRATS = ["random", "cvss_sorted", "epss_sorted", "epss_ilp", "ml_ilp"]
+
+
+def api_sweep(q, inv):
+    """Every method on the same inventory at several patch-hour budgets, scored against what was exploited later."""
+    _, _, dt, deps, _ = params(q)
+    rows = []
+    for pct in (5, 10, 15, 20, 25, 30, 35, 40):
+        for strategy in SWEEP_STRATS:
+            selected, runtime = solve(inv, strategy, pct, dt, deps, False)
+            r = summarize(inv, selected, strategy, runtime)
+            rows.append({"strategy": strategy, "pct": pct, "hours": r["cost_used"], "n_selected": r["n_selected"],
+                         "exposure_coverage_pct": r["exposure_coverage_pct"], "exploited_covered": r["exploited_covered"],
+                         "risk_removed_pct": r["risk_removed_pct"]})
+    return {"rows": rows, "total_hours": float(inv.T), "exposures_total": int(len(inv.exposed)),
+            "total_exploited": int(inv.total_exploited), "unobservable": int(inv.unobservable), "patches": int(len(inv.patches))}
+
+
+ORDER_MODELS = [("cvss", "Highest CVSS (usual practice)"), ("epss", "EPSS score"), ("p_logreg", "Logistic regression"),
+                ("p_decision_tree", "Decision tree"), ("p_gboost", "Gradient boosting"), ("p_exploit", "Our model")]
+
+
+def api_orders(q, inv):
+    """Each scorer's ranking of the CVEs in this inventory, and what really happened to the ones it put first."""
+    n = number(q1(q, "n", "10"), "n", 3, 50, int)
+    ids = inv.links.cve_id.unique()
+    df = SCORED[SCORED.cve_id.isin(ids)][["cve_id", "product", "published", "label", "kev_date", "cvss", "epss", "p_logreg", "p_decision_tree", "p_gboost", "p_exploit"]].drop_duplicates("cve_id")
+    known = df[df.label.notna()]
+    df = known          # only CVEs whose outcome is known can be judged
+    out = []
+    for col, name in ORDER_MODELS:
+        d = df.sort_values([col, "cve_id"], ascending=[False, True])
+        top = d.head(n)
+        rows = []
+        for r in top.itertuples():
+            days = int((r.kev_date - r.published).days) if pd.notna(r.kev_date) and pd.notna(r.published) else None
+            rows.append({"cve_id": r.cve_id, "product": r.product, "score": float(getattr(r, col)),
+                         "label": int(r.label) if pd.notna(r.label) else None, "days": days if pd.notna(r.label) and r.label == 1 else None})
+        hits = [i + 1 for i, r in enumerate(d.itertuples()) if pd.notna(r.label) and r.label == 1]
+        out.append({"key": col, "name": name, "top": rows, "hits_in_top": int(sum(1 for r in rows if r["label"] == 1)),
+                    "first_hit_rank": hits[0] if hits else None})
+    return {"n": n, "n_cves": int(len(df)), "n_known": int(len(known)), "n_exploited": int((known.label == 1).sum()), "models": out}
+
+
 class RecordMissing(Exception):
     pass
 
@@ -544,6 +588,42 @@ def api_compare(_):
             "n_inventories": int(pd.read_csv(res / "backtest_runs.csv").inventory.nunique()), "dataset": DS.name}
 
 
+_IMPACT = {}
+
+
+def api_impact(_):
+    """Test-year ranking evidence: exploited CVEs found as each ranked list is worked through."""
+    if DS.name in _IMPACT:
+        return _IMPACT[DS.name]
+    pred = pd.read_csv(DS.res / "test_predictions.csv")
+    pred = pred.merge(SCORED[["cve_id", "cvss"]].drop_duplicates("cve_id"), on="cve_id", how="left")
+    y = pred["label"].to_numpy().astype(int)
+    n, pos = len(y), int(y.sum())
+    ks = sorted(set(list(range(0, 501, 25)) + list(range(500, 3001, 100))))
+    rng = np.random.default_rng(0)
+    cols = {"planner": "planner", "epss": "epss", "cvss": "cvss"}
+    series = {}
+    for name, col in cols.items():
+        order = np.argsort(-pred[col].fillna(0).to_numpy(), kind="stable")
+        cum = np.cumsum(y[order])
+        series[name] = [[k, int(cum[k - 1]) if k else 0] for k in ks]
+    table = {name: {f"top{k}": int(np.cumsum(y[np.argsort(-pred[col].fillna(0).to_numpy(), kind="stable")])[k - 1]) for k in (100, 500, 1000)} for name, col in cols.items()}
+    from sklearn.metrics import precision_recall_curve
+    pr = {}
+    for name, col in cols.items():
+        pre, rec, _ = precision_recall_curve(y, pred[col].fillna(0).to_numpy())
+        pts, last = [], -1.0
+        for r_, p_ in zip(rec[::-1], pre[::-1]):          # ascending recall, thinned to ~50 points
+            if r_ - last >= 0.02 or (r_ >= 1.0 and last < 1.0):
+                pts.append([round(float(r_), 4), round(float(p_), 5)]); last = r_
+        pr[name] = pts
+    cal = pd.read_csv(DS.res / "calibration_curve.csv")
+    out = {"pr": pr, "n": n, "positives": pos, "ks": ks, "series": series, "table": table,
+           "random": [[k, pos * k / n] for k in ks], "calibration": cal.to_dict("records")}
+    _IMPACT[DS.name] = out
+    return out
+
+
 def api_whatif(_):
     summary = DS.res / "sensitivity_summary.csv"
     return {"sensitivity": pd.read_csv(summary).to_dict("records") if summary.exists() else [],
@@ -603,12 +683,12 @@ def api_sample_findings(_):
     return {"name": "sample_findings.csv", "csv": "\n".join(lines) + "\n", "dataset": DS.name}
 
 
-STUDY_ROUTES = {"/api/cves": api_cves, "/api/threshold": api_threshold, "/api/model": api_model,
+STUDY_ROUTES = {"/api/cves": api_cves, "/api/threshold": api_threshold, "/api/model": api_model, "/api/impact": api_impact,
                 "/api/data": api_data, "/api/compare": api_compare, "/api/whatif": api_whatif,
                 "/api/sample_findings": api_sample_findings}
 INVENTORY_ROUTES = {"/api/meta": api_meta, "/api/plan": api_plan, "/api/strategies": api_strategies,
                     "/api/patch": api_patch, "/api/host": api_host, "/api/cve": api_cve,
-                    "/api/pareto": api_pareto, "/api/replay": api_replay}
+                    "/api/pareto": api_pareto, "/api/sweep": api_sweep, "/api/orders": api_orders, "/api/replay": api_replay}
 JOB_KINDS = {"plan": api_plan, "strategies": api_strategies, "pareto": api_pareto, "replay": api_replay}
 
 
@@ -798,6 +878,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.team:
                 self.context()          # study pages are private in team mode too
             return STUDY_ROUTES[path](query)
+        if path == "/api/proof" and post:
+            body = self.read_body()
+            ctx = self.context()
+            ctx.need("editor")
+            inv, _ = build_upload(body)       # scored on its own; the workspace inventory is left untouched
+            return {"name": inv.name, "report": inv.report, "sweep": api_sweep({}, inv), "orders": api_orders({"n": ["10"]}, inv)}
         if path in ("/api/upload", "/api/inventory"):
             if post:
                 body = self.read_body()
