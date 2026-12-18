@@ -33,16 +33,16 @@
       ]
     },
     "receipt_planner": {
-      "pr_auc": 0.26931914534986606,
-      "brier": 0.0035598211639197744,
+      "pr_auc": 0.24917242241117774,
+      "brier": 0.003630881786956982,
       "pr_auc_ci95": [
-        0.2079702614809713,
-        0.3481309964148587
+        0.19077627898725127,
+        0.3244540111036554
       ],
-      "paired_ap_gap": -0.002055469332763016,
+      "paired_ap_gap": -0.022202192271451343,
       "paired_ap_gap_ci95": [
-        -0.0653850632045364,
-        0.05532082931078972
+        -0.08800447148482621,
+        0.03717738577346977
       ]
     },
     "receipt_model_only": {
@@ -82,12 +82,12 @@
     "deployment": "do not replace the deployed model automatically",
     "later_test_use": "report only; no model, threshold or hyperparameter selection"
   },
-  "kev_release": "2026-11-20T17:48:39.1516Z",
+  "kev_release": "2026-12-17T20:04:47.4534Z",
   "publication_model_available": false,
   "receipt_model_available": true,
   "receipt_coverage": 1.0,
   "model_sha256": {
     "legacy_planner": "51d2568a002d47f1f224beaf140ff40cb44116a66cc738fc3821fce3c359e26c",
-    "receipt_planner": "7d0aeaa0f423e289ff3e51fa566cdfe66b742bc911d23953e8a7d773def6bf21"
+    "receipt_planner": "9969936032459ba4325fbc0cfd634986d9db1301d41f806c79549a467172717e"
   }
 }

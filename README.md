@@ -597,14 +597,15 @@ This corrects earlier documentation's blanket description of the historical feat
 
 `python src/publication_study.py --later-only` evaluates the frozen planner on **2025-01-01 through 2025-10-31**,
 using original receipt predictors and historical EPSS within 31 days. All 365-day windows are observable against
-KEV release 2026-11-20. This is a report-only test, not a model-selection fold.
+KEV release 2026-11-20 (rerun against KEV release 2026-12-17: same 158 positives). This is a report-only test, not a
+model-selection fold.
 
 39,639 CVEs, 158 positives; receipt coverage 100.0%.
 
 | Later-period model | PR-AUC (95% CVE interval) | Brier |
 |---|---|---|
 | Frozen legacy XGBoost + EPSS | 0.015 [0.012, 0.023] | 0.004135 |
-| Receipt-aware XGBoost + CySecBERT + EPSS (`receipt_model.joblib`, pre-2025 trained) | 0.269 [0.208, 0.348] | 0.003560 |
+| Receipt-aware XGBoost + CySecBERT + EPSS (`receipt_model.joblib`, pre-2025 trained) | 0.249 [0.191, 0.324] | 0.003631 |
 | Receipt-aware model alone, before the EPSS stacker (uncalibrated) | 0.036 [0.027, 0.052] | — |
 | EPSS baseline | 0.271 [0.205, 0.352] | 0.003456 |
 
@@ -614,8 +615,20 @@ median were corrected, and the operational archive was backfilled for CVEs previ
 Those are disclosed data/parser corrections, not tuning choices. Adding CVSS v4.0/v2 parsing to the receipt parser later
 also changed the frozen model's inputs, which moved its score from 0.019 [0.013, 0.036] to 0.015 [0.012, 0.023].
 
-Historical `<=2023` training rows contain later enrichment (`0%` unknown CPE vendor/product), whereas 2025 initial NVD receipts arrive with `100%` unknown CPEs, `27.2%` missing CVSS vectors, `25.8%` missing CWE, and `CVSS v4.0` records the original parser skipped. Keeping `model.joblib` frozen for the 2024 benchmark, `src/publication.py` now parses `CVSS v4.0`/`v2` and reference domains (`github`, `exploit-db`, `patchstack`, `msrc`, `kernel`), `src/drift.py` monitors missingness shift and CVSS PSI, and `src/receipt_model.py` trains only on pre-2025 data (`<=2023` masked to receipt-like missingness + `2024` receipts; 2024 validation chose `xgb_receipt` `0.0463` over `hgb_receipt` `0.0448`). **This model was designed after the 2025 collapse had been seen**, so the 2025 window is not a blind test for it. Its masking rates (35% of vectors and 28% of CWEs removed) approximate receipt missingness and were set by hand. On the 2025 Jan–Oct cohort (`39,639` CVEs) the stacked receipt model is level with EPSS (`0.269` vs `0.271`, paired gap `-0.002` `[-0.065, +0.055]`). On its own it scores `0.036`, well below EPSS (paired gap `-0.235` `[-0.316, -0.166]`): the stacked score is almost entirely the EPSS input. The receipt model removes the collapse; it does not add predictive value over EPSS on initial records. Results are in `results/publication/later_period.json`.
+Historical `<=2023` training rows contain later enrichment (`0%` unknown CPE vendor/product), whereas 2025 initial NVD receipts arrive with `100%` unknown CPEs, `27.2%` missing CVSS vectors, `25.8%` missing CWE, and `CVSS v4.0` records the original parser skipped. Keeping `model.joblib` frozen for the 2024 benchmark, `src/publication.py` now parses `CVSS v4.0`/`v2` and reference domains (`github`, `exploit-db`, `patchstack`, `msrc`, `kernel`), `src/drift.py` monitors missingness shift and CVSS PSI, and `src/receipt_model.py` trains only on pre-2025 data (`<=2023` masked to receipt-like missingness + `2024` receipts; 2024 validation chose `xgb_receipt` `0.0463` over `hgb_receipt` `0.0448`). **This model was designed after the 2025 collapse had been seen**, so the 2025 window is not a blind test for it. Its masking rates (35% of vectors and 28% of CWEs removed) approximate receipt missingness and were set by hand. On the 2025 Jan–Oct cohort (`39,639` CVEs) the stacked receipt model scores `0.249` against EPSS `0.271` (paired gap `-0.022` `[-0.088, +0.037]`; the interval includes zero). On its own it scores `0.036`, well below EPSS (paired gap `-0.235` `[-0.316, -0.166]`): the stacked score is almost entirely the EPSS input. The receipt model removes the collapse; it does not add predictive value over EPSS on initial records. Results are in `results/publication/later_period.json`.
 The entire 2025 calendar year is not yet observable; the declared window intentionally ends in October.
+
+**Stacker correction (18 December 2026).** The receipt model's EPSS stacker was fitted on 2024 scores from a model
+trained on `<=2023` (300 trees), but applied to the final model refit on `<=2024` (350 trees, different class weight),
+so its weights did not match the scores it received. The stacker is now fitted on 2024 scores from the final recipe,
+each 2024 quarter scored by a model trained on `<=2023` plus the earlier 2024 quarters. The classifier itself is
+unchanged. Stacker weights moved from `0.577 / 6.22 / -1.78` (model logit / EPSS percentile / EPSS known) to
+`0.671 / 6.02 / -1.69`. In order of events: the first correction used random 5-fold 2024 scores and lowered the
+2025 score from `0.269` to `0.214`; on seeing that, we checked on 2024 alone whether random folds are optimistic. They
+are (2024 PR-AUC `0.077` with random folds vs `0.063` forward in time), because random folds let the model train on
+CVEs from the same weeks it scores. Forward-in-time folds match deployment and the project's rolling validation, so
+they were kept. The 2025 window was seen before that second choice; it is reported, not used for selection. The
+stacked score moved from `0.269` (mismatched stacker) to `0.249` (corrected).
 
 ### Can publication-time data add value where EPSS cannot? (report only)
 

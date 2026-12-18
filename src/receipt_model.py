@@ -180,30 +180,41 @@ def train_and_save():
         ),
     }
 
-    val_scores, val_probs = {}, {}
+    val_scores = {}
     for key, est in candidates.items():
         est.fit(M_pre24, y_pre24)
-        p24 = est.predict_proba(M_24)[:, 1]
-        val_probs[key] = p24
-        val_scores[key] = float(average_precision_score(y_24, p24))
+        val_scores[key] = float(average_precision_score(y_24, est.predict_proba(M_24)[:, 1]))
         print(f"[receipt_model] 2024 validation AP ({key}): {val_scores[key]:.4f}", flush=True)
 
     best_key = max(candidates, key=lambda k: val_scores[k])
-    stacker = LogisticRegression(C=1.0, max_iter=1000).fit(stack_features(val_probs[best_key], s24), y_24)
 
-    # Refit chosen architecture on masked <=2023 + actual 2024 initial receipts (strictly pre-2025)
+    def final_estimator(y):
+        """The chosen architecture as refit on masked <=2023 + actual 2024 initial receipts (strictly pre-2025)."""
+        if best_key == "hgb_receipt":
+            return HistGradientBoostingClassifier(
+                max_depth=4, learning_rate=0.05, max_iter=150, class_weight="balanced", random_state=42
+            )
+        return XGBClassifier(
+            n_estimators=350, max_depth=4, learning_rate=0.04, subsample=0.8, colsample_bytree=0.7,
+            scale_pos_weight=float((y == 0).sum() / max((y == 1).sum(), 1)), eval_metric="aucpr",
+            tree_method="hist", n_jobs=-1, random_state=42
+        )
+
+    # The EPSS stacker must be fitted on scores from the model it is applied to. That model is refit with 2024 added,
+    # so each 2024 quarter is scored by the same recipe trained on <=2023 plus the earlier 2024 quarters: forward in
+    # time, like deployment. (Random folds mix weeks within 2024 and overstated the model: 2024 AP 0.077 vs 0.063.)
+    quarter = s24["published"].dt.quarter.to_numpy()
+    oof_24 = np.zeros(len(y_24))
+    for q in (1, 2, 3, 4):
+        tr, te = np.flatnonzero(quarter < q), np.flatnonzero(quarter == q)
+        y_fold = np.concatenate([y_pre24, y_24[tr]])
+        oof_24[te] = final_estimator(y_fold).fit(np.vstack([M_pre24, M_24[tr]]), y_fold).predict_proba(M_24[te])[:, 1]
+        print(f"[receipt_model] forward 2024 scores, quarter {q}/4", flush=True)
+    stacker = LogisticRegression(C=1.0, max_iter=1000).fit(stack_features(oof_24, s24), y_24)
+
     M_tr = np.vstack([M_pre24, M_24])
     y_tr = np.concatenate([y_pre24, y_24])
-    if best_key == "hgb_receipt":
-        clf = HistGradientBoostingClassifier(
-            max_depth=4, learning_rate=0.05, max_iter=150, class_weight="balanced", random_state=42
-        )
-    else:
-        pw2 = float((y_tr == 0).sum() / max((y_tr == 1).sum(), 1))
-        clf = XGBClassifier(
-            n_estimators=350, max_depth=4, learning_rate=0.04, subsample=0.8, colsample_bytree=0.7,
-            scale_pos_weight=pw2, eval_metric="aucpr", tree_method="hist", n_jobs=-1, random_state=42
-        )
+    clf = final_estimator(y_tr)
     clf.fit(M_tr, y_tr)
 
     bundle = {
@@ -213,6 +224,7 @@ def train_and_save():
         "pca": pca,
         "clf": clf,
         "stack": stacker,
+        "stack_fitted_on": "2024 scores, each quarter from the final recipe trained on <=2023 plus earlier 2024 quarters",
         "reference_profile": ref_prof,
         "val_2024_ap": val_scores,
         "trained_through": "2024-12-31",
