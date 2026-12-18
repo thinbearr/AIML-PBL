@@ -1,8 +1,9 @@
 """Distribution-shift & feature-drift monitor for CVE operational scoring.
 
-Compares incoming batches (which may be un-enriched Day-0 NVD receipts) against
-the historical training distribution using missingness-rate shifts and
-Population Stability Index (PSI) on CVSS scores.
+Compares incoming batches (which may be un-enriched Day-0 NVD receipts) against a reference distribution using
+missingness-rate shifts and the Population Stability Index (PSI) on CVSS scores. Against the enriched training data it
+detects receipts and routes them to the receipt model; against the receipt model's own 2024 receipts it monitors real
+change. An absolute missingness level only counts when the reference itself is below that level.
 """
 import numpy as np
 import pandas as pd
@@ -35,7 +36,8 @@ def reference_profile(df):
         "av_unknown_rate": float((df["av"].fillna("unknown") == "unknown").mean()),
         "cwe_zero_rate": float((pd.to_numeric(df["cwe"], errors="coerce").fillna(0) == 0).mean()),
         "n_refs_mean": float(pd.to_numeric(df["n_refs"], errors="coerce").fillna(0).mean()),
-        "cvss_hist": _cvss_hist(df["cvss"]),
+        # Scores the pipeline filled in for records without a CVSS vector are not observations.
+        "cvss_hist": _cvss_hist(df["cvss"][df["av"].fillna("unknown") != "unknown"]),
     }
 
 
@@ -49,24 +51,31 @@ def assess_drift(ref, batch_df):
             "reasons": [],
         }
     cur = reference_profile(batch_df)
-    vendor_shift = cur["vendor_unknown_rate"] - ref["vendor_unknown_rate"]
-    product_shift = cur["product_unknown_rate"] - ref["product_unknown_rate"]
-    av_shift = cur["av_unknown_rate"] - ref["av_unknown_rate"]
-    cwe_shift = cur["cwe_zero_rate"] - ref["cwe_zero_rate"]
+    # Absolute changes: fewer missing fields than the reference is also a shift the model has not seen.
+    vendor_shift = abs(cur["vendor_unknown_rate"] - ref["vendor_unknown_rate"])
+    product_shift = abs(cur["product_unknown_rate"] - ref["product_unknown_rate"])
+    av_shift = abs(cur["av_unknown_rate"] - ref["av_unknown_rate"])
+    cwe_shift = abs(cur["cwe_zero_rate"] - ref["cwe_zero_rate"])
     cvss_psi = psi(ref["cvss_hist"], cur["cvss_hist"])
+
+    def level(key, threshold):
+        return cur[key] >= threshold > ref[key]
+
     reasons = []
-    if vendor_shift >= 0.25 or cur["vendor_unknown_rate"] >= 0.50:
+    if vendor_shift >= 0.25 or level("vendor_unknown_rate", 0.50):
         reasons.append(
-            f"Missing vendor CPE jumped from {ref['vendor_unknown_rate']:.1%} to {cur['vendor_unknown_rate']:.1%}"
+            f"Missing vendor CPE changed from {ref['vendor_unknown_rate']:.1%} to {cur['vendor_unknown_rate']:.1%}"
         )
-    if product_shift >= 0.25 or cur["product_unknown_rate"] >= 0.50:
+    if product_shift >= 0.25 or level("product_unknown_rate", 0.50):
         reasons.append(
-            f"Missing product CPE jumped from {ref['product_unknown_rate']:.1%} to {cur['product_unknown_rate']:.1%}"
+            f"Missing product CPE changed from {ref['product_unknown_rate']:.1%} to {cur['product_unknown_rate']:.1%}"
         )
-    if av_shift >= 0.15 or cur["av_unknown_rate"] >= 0.20:
+    if av_shift >= 0.15 or level("av_unknown_rate", 0.20):
         reasons.append(
-            f"Missing CVSS vector (AV=unknown) shifted from {ref['av_unknown_rate']:.1%} to {cur['av_unknown_rate']:.1%}"
+            f"Missing CVSS vector (AV=unknown) changed from {ref['av_unknown_rate']:.1%} to {cur['av_unknown_rate']:.1%}"
         )
+    if cwe_shift >= 0.15:
+        reasons.append(f"Missing CWE changed from {ref['cwe_zero_rate']:.1%} to {cur['cwe_zero_rate']:.1%}")
     if cvss_psi >= 0.20:
         reasons.append(f"CVSS score distribution PSI = {cvss_psi:.3f} (>= 0.20 threshold)")
     drift = bool(reasons)
@@ -83,7 +92,9 @@ def assess_drift(ref, batch_df):
             "vendor_unknown_ref": round(ref["vendor_unknown_rate"], 4),
             "product_unknown_rate": round(cur["product_unknown_rate"], 4),
             "av_unknown_rate": round(cur["av_unknown_rate"], 4),
+            "av_unknown_ref": round(ref["av_unknown_rate"], 4),
             "cwe_zero_rate": round(cur["cwe_zero_rate"], 4),
+            "cwe_zero_ref": round(ref["cwe_zero_rate"], 4),
             "n_refs_mean": round(cur["n_refs_mean"], 2),
             "cvss_psi": round(cvss_psi, 4),
         },

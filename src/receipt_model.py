@@ -226,6 +226,7 @@ def train_and_save():
         "stack": stacker,
         "stack_fitted_on": "2024 scores, each quarter from the final recipe trained on <=2023 plus earlier 2024 quarters",
         "reference_profile": ref_prof,
+        "receipt_reference_profile": reference_profile(s24_pub),   # 2024 initial receipts, for drift monitoring
         "val_2024_ap": val_scores,
         "trained_through": "2024-12-31",
         "stack_coefficients": dict(zip(["model_logit", "epss_percentile", "epss_known"],

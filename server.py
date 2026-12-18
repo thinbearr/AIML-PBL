@@ -58,6 +58,7 @@ ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
 DS = cfg = SCORED = OPEN_CVES = OPEN_CVES_ALL = ALL_KNOWN = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
 LIVE_INFO = None
 DRIFT_INFO = None
+RECEIPT_DRIFT_INFO = None   # shift against the receipt model's own 2024 receipts
 OPERATIONAL = None
 TREE_EXPLAINER = None
 STACK_BACKGROUND = None
@@ -67,9 +68,9 @@ POOL = SolverPool(0)
 
 def load_study(name=None):
     global DS, cfg, SCORED, OPEN_CVES, OPEN_CVES_ALL, ALL_KNOWN, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
-    global TREE_EXPLAINER, LIVE_INFO, DRIFT_INFO, OPERATIONAL, STACK_BACKGROUND
+    global TREE_EXPLAINER, LIVE_INFO, DRIFT_INFO, RECEIPT_DRIFT_INFO, OPERATIONAL, STACK_BACKGROUND
     LIVE_INFO = None
-    DRIFT_INFO = None
+    DRIFT_INFO = RECEIPT_DRIFT_INFO = None
     DS = dataset(name)
     cfg = load_config(DS.name)
     needed = [DS.proc / "scored_cves.parquet", DS.proc / "model.joblib", DS.res / "model_metrics.json", DS.raw]
@@ -101,6 +102,7 @@ def load_study(name=None):
         LIVE_INFO.update(cves=len(live), unlabelled=int(live.label.isna().sum()) if len(live) else 0,
                          corrected_study_cves=len(corrections), withdrawn_cves=len(removed))
         DRIFT_INFO = live.attrs.get("drift_report")
+        RECEIPT_DRIFT_INFO = live.attrs.get("receipt_drift_report")
         live.attrs.clear()
         if len(live):
             ranges = [{"cve_id": cid, **entry} for cid, entries in zip(live.cve_id, live.pop("affected"))
@@ -592,6 +594,7 @@ def api_model(_):
             "later_period": evidence(ROOT / "results/publication/later_period.json") if DS.name == "real" else None,
             "day0_value": evidence(res / "day0_value.json") if DS.name == "real" else None,
             "drift": DRIFT_INFO if DS.name == "real" else None,
+            "receipt_drift": RECEIPT_DRIFT_INFO if DS.name == "real" else None,
             "importance": pd.read_csv(res / "feature_importance.csv").head(15).to_dict("records"),
             "calibration": pd.read_csv(res / "calibration_curve.csv").to_dict("records"),
             "sensitivity": pd.read_csv(res / "cost_sensitivity.csv").to_dict("records"),
@@ -971,7 +974,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health" and get:
             store.check()
             return {"status": "ok", "storage": "sqlite", "dataset": DS.name, "dataset_label": DS.label,
-                    "scored_cves": len(SCORED), "live": LIVE_INFO, "drift": DRIFT_INFO,
+                    "scored_cves": len(SCORED), "live": LIVE_INFO, "drift": DRIFT_INFO, "receipt_drift": RECEIPT_DRIFT_INFO,
                     "version_matching": RANGES is not None,
                     "refresh": refresh_health(LIVE_INFO) if DS.name == "real" else None,
                     "mode": "team" if self.server.team else "local", "tls": self.server.tls,

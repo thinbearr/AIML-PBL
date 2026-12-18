@@ -106,6 +106,21 @@ class DriftGuardAndFeaturizerTest(unittest.TestCase):
         self.assertGreaterEqual(shifted["metrics"]["vendor_unknown_rate"], 0.99)
         self.assertEqual(psi([0.5, 0.5], [0.5, 0.5]), 0.0)
 
+    def test_drift_against_receipt_reference_only_fires_on_real_change(self):
+        receipts = self._sample_df(n=60, unknown=True)
+        ref = reference_profile(receipts)
+        same = assess_drift(ref, receipts)
+        self.assertFalse(same["drift_detected"], same["reasons"])   # missing vendor is normal for receipts
+        worse = receipts.copy()
+        worse.loc[: len(worse) * 2 // 3, "av"] = "unknown"           # CVSS vectors now missing for two thirds
+        self.assertTrue(assess_drift(ref, worse)["drift_detected"])
+
+    def test_imputed_cvss_does_not_count_towards_psi(self):
+        observed = self._sample_df(n=60)
+        ref = reference_profile(observed)
+        imputed = pd.concat([observed, observed.assign(av="unknown", cvss=5.0)], ignore_index=True)
+        self.assertLess(assess_drift(ref, imputed)["metrics"]["cvss_psi"], 0.01)
+
     def test_receipt_featurizer_fit_transform(self):
         df = self._sample_df(n=60, unknown=True)
         fz = ReceiptFeaturizer().fit(df, cvss_median=7.2)
@@ -311,8 +326,10 @@ class ServerUpgradeHTTPTest(unittest.TestCase):
         client = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
         health = self._request(client, "/api/health")
         self.assertIn("drift", health)
+        self.assertIn("receipt_drift", health)
         model_info = self._request(client, "/api/model")
         self.assertIn("drift", model_info)
+        self.assertIn("receipt_drift", model_info)
         if health["dataset"] == "real":
             self.assertIsInstance(health["drift"], dict)
             self.assertTrue(health["drift"]["drift_detected"])

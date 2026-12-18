@@ -60,7 +60,7 @@ def rescore():
     catalog = json.loads((build_real.REAL / "kev.json").read_text(encoding="utf-8"))
     snaps = sorted(build_real.REAL.glob("epss/epss_*.csv.gz"))
     scored = pd.DataFrame()
-    drift_report = None
+    drift_report = receipt_drift = None
     model_route = "legacy_model"
     if not nvd.empty:
         df = build_real.label_outcomes(build_real.features(nvd), catalog, cfg)
@@ -79,6 +79,8 @@ def rescore():
             scored["p_exploit"] = probs
             scored["split"] = np.where(scored.label.isna(), "unlabelled", "post_study")
             model_route = rbundle["name"]
+            if "receipt_reference_profile" in rbundle:   # shift against the receipts the routed model was trained on
+                receipt_drift = assess_drift(rbundle["receipt_reference_profile"], predictors(df))
         else:
             vectors = cached_vectors(df.pub_description, ds) if bundle["planner"].uses_text else None
             scored = pd.concat([score_batch(df.iloc[i:i + 4096], bundle, vectors[i:i + 4096] if vectors is not None else None)
@@ -89,7 +91,7 @@ def rescore():
         scored["affected"] = [grouped.get(cid, []) for cid in scored.cve_id]
     from datetime import datetime, timezone
     scored.attrs.update(model_sha256=model_hash, receipt_model_sha256=receipt_hash,
-                        model_route=model_route, drift_report=drift_report,
+                        model_route=model_route, drift_report=drift_report, receipt_drift_report=receipt_drift,
                         kev_release=catalog["dateReleased"],
                         refreshed_at=datetime.now(timezone.utc).isoformat(), removed_cves=removed,
                         epss_latest=snaps[-1].name[5:15] if snaps else None)

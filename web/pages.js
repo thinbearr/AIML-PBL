@@ -161,15 +161,18 @@ PAGES.model.render = async (v, token) => {
     $("#m-cal").after(note);
   }
   if (m.drift) {
-    const dm = m.drift.metrics || {}, route = m.dataset?.live?.model_route || m.drift.recommended_route;
+    const route = m.dataset?.live?.model_route || m.drift.recommended_route, rd = m.receipt_drift, d = rd || m.drift,
+      dm = d.metrics || {}, ref = r => r == null ? "" : `reference ${pc(r * 100, 1)}`;
     v.insertAdjacentHTML("beforeend", `<section class="card mt">
-      <div class="head"><div class="grow"><h3>Operational Drift Guard</h3><div class="sub">Compares incoming un-enriched Day-0 NVD receipts against the historical training distribution.</div></div>
-      <span class="tag ${m.drift.drift_detected ? "bad" : "good"}">${m.drift.drift_detected ? `Drift ${esc(m.drift.severity)} → routed to ${esc(route)}` : "Nominal"}</span></div>
-      <div class="grid g4">${kpi("Missing vendor CPE", pc((dm.vendor_unknown_rate || 0) * 100, 1), `training ref ${pc((dm.vendor_unknown_ref || 0) * 100, 1)}`, m.drift.drift_detected ? "amb" : "")}
-      ${kpi("Missing AV vector", pc((dm.av_unknown_rate || 0) * 100, 1), "CVSS vector unavailable at birth")}
-      ${kpi("CVSS PSI", nf(dm.cvss_psi || 0, 3), "threshold ≥ 0.200")}
+      <div class="head"><div class="grow"><h3>Operational Drift Guard</h3><div class="sub">${rd
+        ? `New NVD records arrive without vendor/product, so they are routed to ${esc(route)}. The figures compare them with the 2024 publication-day records that model was trained on.`
+        : "Compares incoming un-enriched Day-0 NVD receipts against the historical training distribution."}</div></div>
+      <span class="tag ${d.drift_detected ? "bad" : "good"}">${d.drift_detected ? `Shift ${esc(d.severity)}` : rd ? "No shift vs training receipts" : "Nominal"}</span></div>
+      <div class="grid g4">${kpi("Missing CVSS vector", pc((dm.av_unknown_rate || 0) * 100, 1), ref(dm.av_unknown_ref), d.drift_detected ? "amb" : "")}
+      ${kpi("Missing CWE", pc((dm.cwe_zero_rate || 0) * 100, 1), ref(dm.cwe_zero_ref))}
+      ${kpi("CVSS PSI", nf(dm.cvss_psi || 0, 3), "observed scores only · alarm ≥ 0.200")}
       ${kpi("Live CVEs guarded", nf(dm.n_batch || 0), `route: ${esc(route)}`, "acc")}</div>
-      ${(m.drift.reasons || []).length ? `<ul class="small" style="color:var(--ink2);margin:12px 0 0;padding-left:18px">${m.drift.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</section>`);
+      ${(d.reasons || []).length ? `<ul class="small" style="color:var(--ink2);margin:12px 0 0;padding-left:18px">${d.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</section>`);
   }
   const cal = m.calibration, mx = Math.max(...cal.map(r => r.mean_predicted));
   LineChart($("#m-cal"), { height: 260, xlabel: "Mean predicted probability", ylabel: "Observed rate", xfmt: v => nf(v, 2), yfmt: v => nf(v, 2), xmax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))), ymax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))),
