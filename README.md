@@ -119,7 +119,9 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path (mu
   CySecBERT with a forest (+34% PR-AUC and the most robust to missing data); version-aware matching; the fair
   EPSS + ILP baseline that keeps the evaluation honest.
 * **Did not:** boosted models on 2024 (data shift); linear models, including the BERT linear probe (~0.04); CVSS as a
-  predictor; the planner at a 30% budget (slightly behind EPSS + ILP); single-year validation.
+  predictor; the planner at a 30% budget (slightly behind EPSS + ILP); single-year validation. On initial
+  (publication-day) NVD records the model alone scores 0.036 against EPSS 0.271, and even the true vendor would add only
+  about 0.003 PR-AUC (`results/real/day0_value.json`).
 
 ### Open decisions
 
@@ -614,6 +616,28 @@ also changed the frozen model's inputs, which moved its score from 0.019 [0.013,
 
 Historical `<=2023` training rows contain later enrichment (`0%` unknown CPE vendor/product), whereas 2025 initial NVD receipts arrive with `100%` unknown CPEs, `27.2%` missing CVSS vectors, `25.8%` missing CWE, and `CVSS v4.0` records the original parser skipped. Keeping `model.joblib` frozen for the 2024 benchmark, `src/publication.py` now parses `CVSS v4.0`/`v2` and reference domains (`github`, `exploit-db`, `patchstack`, `msrc`, `kernel`), `src/drift.py` monitors missingness shift and CVSS PSI, and `src/receipt_model.py` trains only on pre-2025 data (`<=2023` masked to receipt-like missingness + `2024` receipts; 2024 validation chose `xgb_receipt` `0.0463` over `hgb_receipt` `0.0448`). **This model was designed after the 2025 collapse had been seen**, so the 2025 window is not a blind test for it. Its masking rates (35% of vectors and 28% of CWEs removed) approximate receipt missingness and were set by hand. On the 2025 Jan–Oct cohort (`39,639` CVEs) the stacked receipt model is level with EPSS (`0.269` vs `0.271`, paired gap `-0.002` `[-0.065, +0.055]`). On its own it scores `0.036`, well below EPSS (paired gap `-0.235` `[-0.316, -0.166]`): the stacked score is almost entirely the EPSS input. The receipt model removes the collapse; it does not add predictive value over EPSS on initial records. Results are in `results/publication/later_period.json`.
 The entire 2025 calendar year is not yet observable; the declared window intentionally ends in October.
+
+### Can publication-time data add value where EPSS cannot? (report only)
+
+`python src/day0_value.py` runs two checks and writes `results/real/day0_value.json`. Nothing is selected from them.
+
+**Before EPSS arrives.** CVEs with no EPSS score within 31 days of publication cannot be ranked by EPSS at all.
+
+| Period | CVEs without early EPSS | Exploited among them | Model PR-AUC on them | EPSS on them |
+|---|---|---|---|---|
+| 2024 test (frozen study) | 5,345 (13.5%) | 21 of 149 (14.1%) | 0.077 [0.014, 0.208] (XGBoost, no EPSS input) | 0.004 (random) |
+| 2025 Jan–Oct (initial receipts) | 983 (2.5%) | 0 of 158 | not measurable | — |
+
+On 2024 the model ranks these CVEs about 20 times better than chance (paired gap over EPSS `+0.073`
+`[+0.010, +0.204]`, only 21 positives). The 2024 study features include later NVD enrichment, so this is an upper
+estimate. By 2025 EPSS covered 97.5% of new CVEs within 31 days and none of the uncovered ones were exploited, so the
+gap the model could fill has almost closed.
+
+**Vendor upper bound.** Initial NVD records never carry a CPE vendor. Adding the *true*, later-enriched vendor
+(frequency, smoothed KEV rate and KEV count, out-of-fold on training) to the receipt model raises its 2024 validation
+PR-AUC only from `0.045` to `0.049` (mean of 3 seeds). Extracting the vendor from the description text cannot do better
+than the true vendor, so that extractor was **not built**. The gap between the frozen study (`0.187` without EPSS on
+2024) and initial records (`0.045`) comes from fields NVD adds later, chiefly the reference count, not from vendor names.
 
 ### Uncertainty and training-score correction
 

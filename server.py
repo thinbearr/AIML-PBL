@@ -590,6 +590,7 @@ def api_model(_):
             "uncertainty": evidence(res / "cve_uncertainty.json"),
             "inventory_uncertainty": evidence(res / "inventory_uncertainty.json"),
             "later_period": evidence(ROOT / "results/publication/later_period.json") if DS.name == "real" else None,
+            "day0_value": evidence(res / "day0_value.json") if DS.name == "real" else None,
             "drift": DRIFT_INFO if DS.name == "real" else None,
             "importance": pd.read_csv(res / "feature_importance.csv").head(15).to_dict("records"),
             "calibration": pd.read_csv(res / "calibration_curve.csv").to_dict("records"),

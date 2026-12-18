@@ -1,0 +1,202 @@
+{
+  "purpose": "Where can publication-time data add value that EPSS cannot? Two report-only checks; nothing is selected here.",
+  "selection": "report only; no model, feature or setting is chosen from these numbers",
+  "before_epss": {
+    "test_2024_frozen_study": {
+      "epss_known": {
+        "n": 34284,
+        "positives": 128,
+        "share_of_cves": 0.8651,
+        "share_of_positives": 0.8591,
+        "models": {
+          "epss": {
+            "pr_auc": 0.30737117550085985,
+            "pr_auc_ci95": [
+              0.22656934906004725,
+              0.3925124509641739
+            ],
+            "paired_ap_gap": 0.0,
+            "paired_ap_gap_ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "xgboost": {
+            "pr_auc": 0.20871005698263562,
+            "pr_auc_ci95": [
+              0.14256315153049168,
+              0.29247197875161807
+            ],
+            "paired_ap_gap": -0.09866111851822423,
+            "paired_ap_gap_ci95": [
+              -0.20176223558383555,
+              0.017883168042952976
+            ]
+          },
+          "xgboost_bert": {
+            "pr_auc": 0.21228240818818545,
+            "pr_auc_ci95": [
+              0.14502434717609258,
+              0.2943307640879739
+            ],
+            "paired_ap_gap": -0.0950887673126744,
+            "paired_ap_gap_ci95": [
+              -0.19563311032250713,
+              0.013836426674757743
+            ]
+          },
+          "planner": {
+            "pr_auc": 0.3628678770491677,
+            "pr_auc_ci95": [
+              0.2830354896790995,
+              0.45231524337445456
+            ],
+            "paired_ap_gap": 0.055496701548307825,
+            "paired_ap_gap_ci95": [
+              -0.03875241924159766,
+              0.15231525489056907
+            ]
+          }
+        }
+      },
+      "no_epss_31d": {
+        "n": 5345,
+        "positives": 21,
+        "share_of_cves": 0.1349,
+        "share_of_positives": 0.1409,
+        "models": {
+          "epss": {
+            "pr_auc": 0.0039289055191768,
+            "pr_auc_ci95": [
+              0.0039289055191768,
+              0.0039289055191768
+            ],
+            "paired_ap_gap": 0.0,
+            "paired_ap_gap_ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "xgboost": {
+            "pr_auc": 0.07672788347290564,
+            "pr_auc_ci95": [
+              0.013751788140862645,
+              0.20781283656609717
+            ],
+            "paired_ap_gap": 0.07279897795372885,
+            "paired_ap_gap_ci95": [
+              0.009822882621685845,
+              0.20388393104692037
+            ]
+          },
+          "xgboost_bert": {
+            "pr_auc": 0.07624124417807322,
+            "pr_auc_ci95": [
+              0.013719472876719919,
+              0.23203407203349996
+            ],
+            "paired_ap_gap": 0.07231233865889643,
+            "paired_ap_gap_ci95": [
+              0.009790567357543118,
+              0.22810516651432317
+            ]
+          },
+          "planner": {
+            "pr_auc": 0.0766621936254631,
+            "pr_auc_ci95": [
+              0.013568787093168425,
+              0.207807861782572
+            ],
+            "paired_ap_gap": 0.0727332881062863,
+            "paired_ap_gap_ci95": [
+              0.009639881573991625,
+              0.2038789562633952
+            ]
+          }
+        }
+      }
+    },
+    "later_2025_receipts": {
+      "epss_known": {
+        "n": 38656,
+        "positives": 158,
+        "share_of_cves": 0.9752,
+        "share_of_positives": 1.0,
+        "models": {
+          "epss": {
+            "pr_auc": 0.271374614682629,
+            "pr_auc_ci95": [
+              0.2091802617094072,
+              0.35142577899188
+            ],
+            "paired_ap_gap": 0.0,
+            "paired_ap_gap_ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "receipt_model_only": {
+            "pr_auc": 0.03689105126645441,
+            "pr_auc_ci95": [
+              0.02877246942354225,
+              0.05287813931624292
+            ],
+            "paired_ap_gap": -0.2344835634161746,
+            "paired_ap_gap_ci95": [
+              -0.31318094164719046,
+              -0.16796851393607135
+            ]
+          },
+          "receipt_planner": {
+            "pr_auc": 0.26953292140553925,
+            "pr_auc_ci95": [
+              0.20831880716611786,
+              0.3462113354649574
+            ],
+            "paired_ap_gap": -0.0018416932770897732,
+            "paired_ap_gap_ci95": [
+              -0.06065259115081334,
+              0.057220760134123076
+            ]
+          }
+        }
+      },
+      "no_epss_31d": {
+        "n": 983,
+        "positives": 0,
+        "share_of_cves": 0.0248,
+        "share_of_positives": 0.0
+      }
+    }
+  },
+  "vendor_upper_bound": {
+    "validation_year": 2024,
+    "n": 39629,
+    "positives": 149,
+    "receipt_vendor_unknown_share": 1.0,
+    "true_vendor_known_share": 0.8123,
+    "features_added": "vendor frequency, smoothed vendor KEV rate, vendor KEV count (out-of-fold on training)",
+    "runs": [
+      {
+        "seed": 42,
+        "receipt_model": 0.046313913455700434,
+        "receipt_model_true_vendor": 0.04922953845284961
+      },
+      {
+        "seed": 1,
+        "receipt_model": 0.043843764866519405,
+        "receipt_model_true_vendor": 0.049147891065235996
+      },
+      {
+        "seed": 2,
+        "receipt_model": 0.04541251484270094,
+        "receipt_model_true_vendor": 0.04743495053714576
+      }
+    ],
+    "mean_pr_auc": {
+      "receipt_model": 0.0452,
+      "receipt_model_true_vendor": 0.0486
+    },
+    "mean_gain": 0.0034
+  }
+}

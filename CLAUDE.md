@@ -18,6 +18,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Rerun exposure/effort sensitivity: `python src/evaluate.py --dataset real --sensitivity-only`.
 - Rerun only the attack-path experiment (after changing `build_ext`/`ext_risk`): `python src/evaluate.py --dataset real --extended-only` (and `--dataset synthetic`).
 - Compare pooled vs recent-year EPSS calibration: `python src/validation.py --calibration`.
+- Report-only Day-0 value checks (CVEs without early EPSS; true-vendor upper bound): `python src/day0_value.py` → `results/real/day0_value.json`.
 - Team password resets: `POST /api/workspaces/members/reset-password` requires an owner. Admin fallback: `python manage.py set-password USER`.
 - Refresh live scores: `python src/refresh.py`; `python serve.py 8000 --dataset real --no-browser` reloads automatically. `--retrain` rebuilds the fixed study first.
 - Re-download data: `python src/ingest_real.py` (NVD API key in the git-ignored `.env` as `NVD_API_KEY=...`)
