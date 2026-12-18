@@ -695,8 +695,10 @@ def api_impact(_):
 
 
 def api_whatif(_):
-    summary = DS.res / "sensitivity_summary.csv"
+    summary, constants = DS.res / "sensitivity_summary.csv", DS.res / "constants_sensitivity.csv"
     return {"sensitivity": pd.read_csv(summary).to_dict("records") if summary.exists() else [],
+            "constants": (pd.read_csv(constants).astype(object).where(lambda d: d.notna(), None).to_dict("records")
+                          if constants.exists() else []),
             "extended": pd.read_csv(DS.res / "extended_summary.csv").to_dict("records"),
             "robust": pd.read_csv(DS.res / "robust_summary.csv").to_dict("records"),
             "gamma": cfg["optimize"]["attack_path_gamma"], "dataset": DS.name}

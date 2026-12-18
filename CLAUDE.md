@@ -16,6 +16,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
   reused when present; a full model + backtest run takes ~15 min on CPU)
 - Synthetic study: `python run_pipeline.py`
 - Rerun exposure/effort sensitivity: `python src/evaluate.py --dataset real --sensitivity-only`.
+- Rerun the hand-picked planner constants check (batching share, HA share, hop attenuation, mitigation strength): `python src/evaluate.py --dataset real --constants-only` → `results/real/constants_sensitivity.csv`.
 - Rerun only the attack-path experiment (after changing `build_ext`/`ext_risk`): `python src/evaluate.py --dataset real --extended-only` (and `--dataset synthetic`).
 - Compare pooled vs recent-year EPSS calibration: `python src/validation.py --calibration`.
 - Report-only Day-0 value checks (CVEs without early EPSS; true-vendor upper bound): `python src/day0_value.py` → `results/real/day0_value.json`.

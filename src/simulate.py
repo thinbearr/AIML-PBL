@@ -23,15 +23,19 @@ MITIGATION_WEIGHTS = {
 }
 
 
-def mitigation_factor(raw):
-    """Multiplicative exposure attenuation from compensating controls (floored at 0.25)."""
+def mitigation_factor(raw, strength=1.0):
+    """Multiplicative exposure attenuation from compensating controls (floored at 0.25).
+
+    `strength` scales each control's reduction (1 - weight); 1.0 uses MITIGATION_WEIGHTS as they are.
+    """
     if raw is None or (isinstance(raw, float) and np.isnan(raw)):
         return 1.0
     factor = 1.0
     for token in str(raw).lower().replace(";", ",").replace("+", ",").split(","):
         key = token.strip().replace("-", "_")
         if key in MITIGATION_WEIGHTS:
-            factor *= MITIGATION_WEIGHTS[key]
+            w = MITIGATION_WEIGHTS[key]
+            factor *= w if strength == 1.0 else max(0.0, 1.0 - strength * (1.0 - w))
     return float(max(0.25, factor))
 
 

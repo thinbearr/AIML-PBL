@@ -121,7 +121,8 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path (mu
 * **Did not:** boosted models on 2024 (data shift); linear models, including the BERT linear probe (~0.04); CVSS as a
   predictor; the planner at a 30% budget (slightly behind EPSS + ILP); single-year validation. On initial
   (publication-day) NVD records the model alone scores 0.036 against EPSS 0.271, and even the true vendor would add only
-  about 0.003 PR-AUC (`results/real/day0_value.json`).
+  about 0.003 PR-AUC (`results/real/day0_value.json`). Under a tight 10% downtime limit the planner loses its lead
+  over EPSS + ILP (`results/real/constants_sensitivity.csv`).
 
 ### Open decisions
 
@@ -425,6 +426,45 @@ Effort experiments scale all base effort hours together, retaining the downtime 
 Halving effort lets both strategies cover more exposures. EPSS + ILP leads in that scenario. Run
 `python src/evaluate.py --dataset real --sensitivity-only` to rebuild `results/real/sensitivity_summary.csv`.
 `/api/whatif` and the Extensions page serve this table.
+
+### Hand-picked planner constants
+
+Four planner constants were set by hand, not fitted:
+- the downtime share of a batched host's shorter patches (15%);
+- the share of an HA group allowed offline at once (half);
+- the per-hop attack-path attenuation (0.5);
+- the compensating-control weights.
+
+`python src/evaluate.py --dataset real --constants-only` changes one constant at a time on the same 20 inventories at
+a 20% hour budget. It writes `results/real/constants_sensitivity.csv`, with per-inventory rows in
+`constants_runs.csv`. No inventory data has HA groups or controls, so the check assigns them at random: about 40% of
+each tier's hosts in groups of 2–4, and a control on about 30% of internet and DMZ hosts. As in the planner, ILP picks
+are refilled through `enforce_constraints` when batching or HA limits are on. Gaps are paired means over the
+inventories with 95% intervals (normal approximation).
+
+| Constant (default first) | Values | ML + ILP − EPSS + ILP exposure coverage (points) | EPSS + ILP ahead |
+|---|---|---|---|
+| Batching share, 25% downtime limit | 0.15 · 0 · 0.3 · 0.5 · 1.0 | +3.99 ±0.41 at every value (no plan changes) | 0 of 20 |
+| Batching share, 10% downtime limit | 0.15 | **−1.09 ±0.49** | 16 of 20 |
+| | 0 · 0.3 · 0.5 | −1.29 ±0.31 · −0.94 ±0.41 · −0.64 ±0.35 | 19 · 16 · 14 of 20 |
+| | 1.0 (no batching saving) | −0.17 ±0.28 | 13 of 20 |
+| HA share offline | 0.5 · 0 (one host) · 0.75 | +4.14 ±0.44 · +4.42 ±0.39 · +4.01 ±0.41 | 0 of 20 |
+| Mitigation strength | 1.0 · 0.5 · 1.5 | +4.03 ±0.39 · +3.97 ±0.38 · +3.91 ±0.48 | 0 of 20 |
+
+| Hop attenuation | 0.5 (default) | 0 | 0.25 | 0.75 |
+|---|---:|---:|---:|---:|
+| ILP, attack-path risk removed | 85.43% | 84.22% | 84.87% | 85.93% |
+| NSGA-II − ILP (points) | +0.10 ±0.12 | +0.02 ±0.20 | +0.03 ±0.14 | +0.07 ±0.19 |
+
+* **The reported conclusions do not depend on these constants.** The ML − EPSS gap stays between +3.9 and +4.4
+  points. NSGA-II stays within 0.1 points of ILP on the attack-path objective at every hop value. The 0.5 row
+  reproduces the attack-path result above.
+* **The batching share changes nothing at the default 25% downtime limit**, because the hour budget binds before
+  downtime: every value gives the same plans. HA share and mitigation strength change 4–7% of the plan (93–96%
+  overlap with the default plan) without moving the gap.
+* **New, and negative: under a 10% downtime limit the model's lead over EPSS disappears.** Without batching the two
+  tie (−0.17 ±0.28). With batching on, EPSS + ILP leads by about one point at every share. This setting was added
+  after the 25% runs showed batching had no effect. It was used to choose nothing, and the constants are unchanged.
 
 ## Uploading inventories and scanner findings
 

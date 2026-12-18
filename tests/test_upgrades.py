@@ -255,6 +255,37 @@ class OptimizationUpgradeTest(unittest.TestCase):
             covered += w["mask"].astype(int)
         self.assertTrue(np.all(covered <= 1))  # disjoint rollout waves
 
+    def test_planner_constants_default_to_the_original_values(self):
+        hosts = pd.DataFrame({"host": ["gw", "app", "db"], "exposure": ["internet", "dmz", "internal"],
+                              "criticality": [5, 4, 5], "parent": [-1, 0, 1]})
+        patches = pd.DataFrame({"patch_id": range(5), "host": ["gw", "gw", "app", "db", "db"],
+                                "benefit": [5.0, 3.0, 4.0, 6.0, 2.0], "cost": [2.0] * 5,
+                                "downtime": [2.0, 1.0, 1.0, 3.0, 1.0], "requires": [-1] * 5,
+                                "service_group": ["edge", "edge", "", "", ""]})
+        X = np.array([[1, 1, 1, 1, 1], [1, 0, 1, 1, 0]], float)
+        # Batching: the longest patch on a host counts fully, the rest at batch_rest (default 0.15)
+        _, dt, _ = Problem(patches, 10, 10, batch_downtime=True).eval_constraints(X)
+        self.assertAlmostEqual(dt[0], 2 + 0.15 * 1 + 1 + 3 + 0.15 * 1)
+        _, dt_full, _ = Problem(patches, 10, 10, batch_downtime=True, batch_rest=1.0).eval_constraints(X)
+        self.assertAlmostEqual(dt_full[0], X[0] @ patches["downtime"])
+        # HA limit: max(1, int(size * ha_share)) equals the original max(1, size // 2) at the default
+        groups = pd.DataFrame({"host": [f"h{i}" for i in range(9)], "service_group": ["g4"] * 4 + ["g5"] * 5})
+        groups = groups.assign(patch_id=range(9), benefit=1.0, cost=1.0, downtime=1.0, requires=-1)
+        limits = {g: lim for g, _, lim in Problem(groups, 9, 9, ha_groups=True).ha_constraints}
+        self.assertEqual(limits, {"g4": 4 // 2, "g5": 5 // 2})
+        self.assertEqual({g: lim for g, _, lim in Problem(groups, 9, 9, ha_groups=True, ha_share=0.0).ha_constraints},
+                         {"g4": 1, "g5": 1})
+        # Attack-path hop attenuation: default 0.5; hop 0 drops the influence of hosts two levels up
+        ext = build_ext(patches, hosts, gamma=1.0)
+        self.assertEqual(ext["hop"], 0.5)
+        only_gw = np.array([[1, 1, 0, 0, 0]])
+        self.assertTrue(np.allclose(ext_risk(only_gw, ext), ext_risk(only_gw, {**ext, "hop": 0.5})))
+        self.assertGreater(ext_risk(np.zeros((1, 5)), ext)[0], ext_risk(np.zeros((1, 5)), {**ext, "hop": 0.0})[0])
+        # Mitigation strength scales each control's reduction; 1.0 keeps the published weights
+        self.assertAlmostEqual(mitigation_factor("waf"), 0.50)
+        self.assertAlmostEqual(mitigation_factor("waf", 0.5), 0.75)
+        self.assertAlmostEqual(mitigation_factor("waf+segmented", 1.5), 0.25)  # floor
+
     def test_fast_fill_matches_full_check_and_ilp_is_kept_feasible(self):
         rng = np.random.default_rng(7)
         n, n_hosts = 120, 30

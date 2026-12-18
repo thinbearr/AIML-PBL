@@ -15,12 +15,12 @@ from scipy import sparse
 from scipy.optimize import milp, LinearConstraint, Bounds
 
 
-def build_ext(patches, hosts, gamma):
+def build_ext(patches, hosts, gamma, hop=0.5):
     """Multi-hop attack-path extension.
 
     Residual risk of host h is weighted by (1 + gamma * pf_eff_h), where pf_eff_h
-    accumulates upstream unpatched risk fraction along the parent chain with a 0.5x
-    per-hop attenuation. Patching an internet gateway lowers risk on both DMZ and
+    accumulates upstream unpatched risk fraction along the parent chain with a `hop`x
+    per-hop attenuation (0.5 by default). Patching an internet gateway lowers risk on both DMZ and
     transitive internal hosts behind it — a non-linear product of decisions.
     """
     hidx = {h: i for i, h in enumerate(hosts["host"])}
@@ -39,7 +39,7 @@ def build_ext(patches, hosts, gamma):
         depth[i] = steps
     levels = [np.flatnonzero(depth == d) for d in range(1, int(depth.max()) + 1) if (depth == d).any()] if n_hosts else []
     return {"A": A, "init": np.asarray(A.sum(axis=0)).ravel(),
-            "parent": par, "levels": levels, "gamma": float(gamma)}
+            "parent": par, "levels": levels, "gamma": float(gamma), "hop": float(hop)}
 
 
 def ext_risk(X, ext):
@@ -52,7 +52,7 @@ def ext_risk(X, ext):
         p = par[nodes]
         safe_pi = np.where(pi[p] > 0, pi[p], 1.0)
         direct = np.where(pi[p] > 0, res[:, p] / safe_pi, 0.0)
-        pf[:, nodes] = np.minimum(2.0, direct + 0.5 * pf[:, p])
+        pf[:, nodes] = np.minimum(2.0, direct + ext.get("hop", 0.5) * pf[:, p])
     if not ext.get("levels") and len(par):
         ps = np.maximum(par, 0)
         safe_pi = np.where(pi[ps] > 0, pi[ps], 1.0)
@@ -66,7 +66,8 @@ def ext_benefit(X, ext):
 
 
 class Problem:
-    def __init__(self, patches, budget, downtime_limit, batch_downtime=False, robust_sigma=0.0, ha_groups=False):
+    def __init__(self, patches, budget, downtime_limit, batch_downtime=False, robust_sigma=0.0, ha_groups=False,
+                 batch_rest=0.15, ha_share=0.5):
         self.benefit = patches["benefit"].to_numpy(float)
         self.cost = patches["cost"].to_numpy(float)
         self.dt = patches["downtime"].to_numpy(float)
@@ -75,6 +76,7 @@ class Problem:
         self.n = len(patches)
         self.ext = None
         self.batch_downtime = bool(batch_downtime)
+        self.batch_rest = float(batch_rest)    # share of a batched host's shorter patches' downtime still counted
         self.robust_sigma = float(robust_sigma or 0.0)
         self.ha_groups = bool(ha_groups)
         self.host_groups = []
@@ -100,7 +102,7 @@ class Problem:
                         host_sg.setdefault(g_name, []).append(h_idx)
                 for g_name, h_list in host_sg.items():
                     if len(h_list) > 1:
-                        limit = max(1, len(h_list) // 2)
+                        limit = max(1, int(len(h_list) * ha_share))   # 0.5: at most half of a group offline
                         self.ha_constraints.append((g_name, np.array(h_list, dtype=int), limit))
         else:
             self.H_dt = None
@@ -121,11 +123,11 @@ class Problem:
         else:
             eff_cost = raw_cost
         if self.batch_downtime and self.host_patches:
-            # One reboot per host: the longest patch counts fully, the others add 15% of their downtime.
+            # One reboot per host: the longest patch counts fully, the others add batch_rest (15%) of their downtime.
             sub = X[:, self._hord] * self.dt[self._hord]
             mx = np.maximum.reduceat(sub, self._hstart, axis=1)
             sm = np.add.reduceat(sub, self._hstart, axis=1)
-            eff_dt = (mx + 0.15 * np.maximum(0.0, sm - mx)).sum(axis=1)
+            eff_dt = (mx + self.batch_rest * np.maximum(0.0, sm - mx)).sum(axis=1)
         else:
             eff_dt = X @ self.dt
         ha_excess = np.zeros(len(X), float)
@@ -170,7 +172,7 @@ def _fill_nonlinear(pb, order):
     z = 1.645 * pb.robust_sigma
 
     def host_term(mx, sm):
-        return mx + 0.15 * (sm - mx) if pb.batch_downtime else sm
+        return mx + pb.batch_rest * (sm - mx) if pb.batch_downtime else sm
 
     for i in order:
         if x[i]:
