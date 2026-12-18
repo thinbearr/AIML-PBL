@@ -1,0 +1,58 @@
+# Runs the unit and HTTP tests on every push to main and every pull request.
+# Only the synthetic study's LFS files (about 13 MB) are downloaded, and they are cached, so the Git LFS download
+# quota is barely touched. Real-study checks skip themselves when their LFS files are pointers; run the full suite
+# locally after `git lfs pull` for those.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SYNTHETIC_LFS: "data/processed/model.joblib,data/processed/scored_cves.parquet,data/processed/patch_cves.parquet,data/processed/models/*.joblib"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: false
+
+      - name: List the synthetic-study LFS objects
+        id: lfs
+        run: |
+          git lfs install --local
+          git lfs ls-files --long --include="$SYNTHETIC_LFS" > "$RUNNER_TEMP/lfs-ids"
+          cat "$RUNNER_TEMP/lfs-ids"
+          echo "key=$(sha256sum "$RUNNER_TEMP/lfs-ids" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: .git/lfs/objects
+          key: lfs-synthetic-${{ steps.lfs.outputs.key }}
+
+      - name: Fetch the synthetic-study LFS files
+        run: git lfs pull --include="$SYNTHETIC_LFS"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run the tests
+        run: python -m unittest discover -s tests -v

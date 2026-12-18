@@ -154,6 +154,10 @@ the model is level with EPSS; the gain comes from the optimizer. Attack-path (mu
 Common commands: `start.bat` (or `python server.py 8000 --dataset real`); `python -m unittest discover -s tests`;
 `python run_pipeline.py --dataset real` to rebuild (uses cached downloads and embeddings when present).
 
+GitHub Actions (`.github/workflows/tests.yml`) runs the same tests on Ubuntu with Python 3.12 for every push to
+`main` and every pull request. It downloads only the synthetic study's LFS files (about 14 MB, cached between runs) to
+spare the LFS quota, so the real-study checks skip there; run the full suite locally after `git lfs pull`.
+
 ## Getting the code and trained models
 
 The trained models and datasets (~700 MB, including the CySecBERT encoder) are stored with **Git LFS**, so a normal
