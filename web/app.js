@@ -2,7 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const ST = { meta: null, plan: null, strategies: null, pct: 20, strategy: "ml_ilp", dt: 25, deps: true, ext: false,
-  hindsight: false, notes: false, tour: null };
+  batchDt: false, robustSigma: 0, haGroups: false, obj3: false, hindsight: false, notes: false, tour: null };
 const STRAT = {
   random: { name: "Random", color: "var(--mut)", desc: "Lower bound. Picks patches blindly until the budget is spent." },
   cvss_sorted: { name: "CVSS-sorted", color: "var(--ink2)", desc: "What most teams do today: highest CVSS severity first." },
@@ -49,7 +49,9 @@ async function api(path, params = {}, method = "GET") {
 /* The served study: "real" (NVD + CISA KEV + EPSS) or "synthetic". Page copy follows it. */
 const REAL = () => ST.meta?.dataset === "real";
 const budgetPercent = value => Number(value.toFixed(2)).toString();
-const planParams = () => ({ strategy: ST.strategy, pct: ST.pct, dt: ST.dt, deps: ST.deps ? 1 : 0, ext: ST.ext ? 1 : 0, inventory_id:ST.meta.inventory_id });
+const planParams = () => ({ strategy: ST.strategy, pct: ST.pct, dt: ST.dt, deps: ST.deps ? 1 : 0, ext: ST.ext ? 1 : 0,
+  batch_dt: ST.batchDt ? 1 : 0, robust_sigma: ST.robustSigma, ha_groups: ST.haGroups ? 1 : 0, obj3: ST.obj3 ? 1 : 0,
+  inventory_id:ST.meta.inventory_id });
 const debounce = (f, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const pc = (v, d = 1) => nf(v, d) + "%";
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 2600); }

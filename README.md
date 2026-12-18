@@ -96,8 +96,8 @@ Backtest (20 networks, % of exposures to later-exploited CVEs patched; paired pe
 | 20% | 19.2 | 27.0 | 24.0 | 46.5 | **50.6** | 50.5 | 49.8 | +4.0 pts, wins 20/20 |
 | 30% | 48.8 | 60.4 | 60.6 | **63.6** | 63.0 | 62.2 | 62.0 | −1.5 pts, wins 0/20 |
 
-Attack-path extension (20% budget, non-linear objective): NSGA-II 84.3% of attack-path risk removed, ILP 84.2%,
-Greedy 81.5%.
+Attack-path extension (20% budget, non-linear multi-hop objective): NSGA-II 85.5% of attack-path risk removed, ILP 85.4%,
+Greedy 82.8%. (The earlier one-hop objective gave 84.3%, 84.2% and 81.5%.)
 
 ### Full results — synthetic study (test 5,102 CVEs, 88 exploited)
 
@@ -110,7 +110,8 @@ Greedy 81.5%.
 | EPSS alone / CVSS alone | | | | 0.214 / 0.046 |
 
 Backtest at 20%: ML + ILP 31.6% of exposures, EPSS + ILP 31.4%, EPSS-sorted 22.7%, CVSS-sorted 20.7%. On synthetic data
-the model is level with EPSS; the gain comes from the optimizer. Attack-path: NSGA-II 66.5%, ILP 65.7%.
+the model is level with EPSS; the gain comes from the optimizer. Attack-path (multi-hop): NSGA-II 68.3%, ILP 67.4%
+(one-hop objective: 66.5%, 65.7%).
 
 ### What worked and what did not
 
@@ -398,8 +399,8 @@ How to read this honestly:
   the all-CVE PR-AUC more than the planning task.
 * Counting host–CVE instances instead (`coverage_mean` in `results/real/backtest_summary.csv`) favours patches
   that close many KEV CVEs at once. It is reported alongside, not as the headline.
-* Hosts, costs and topology are still simulated. The attack-path NSGA-II variant removes 84.3% of attack-path
-  risk at 20%, about the same as ILP (84.2%).
+* Hosts, costs and topology are still simulated. The attack-path NSGA-II variant removes 85.5% of attack-path
+  risk at 20%, about the same as ILP (85.4%).
 
 ### Exposure and effort sensitivity
 
@@ -553,11 +554,12 @@ dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200�
 | Real data: download, then join NVD + KEV + EPSS with version ranges and a manifest | `src/ingest_real.py`, `src/build_real.py` |
 | CySecBERT description embeddings (GPU if available) | `src/text_embed.py` |
 | Dataset switch (artifact paths, real-data splits) | `src/common.py`, `run_pipeline.py --dataset` |
-| LogReg / Decision Tree / Random Forest / Gradient boosting / XGBoost / CySecBERT models, rolling temporal selection, EPSS stacking, isotonic calibration, per-model export | `src/model.py` |
-| Network simulator, risk & cost model, dependencies, topology | `src/simulate.py` |
-| Random / CVSS / EPSS rankings, Greedy, ILP (scipy HiGHS), NSGA-II (numpy), attack-path objective | `src/optimize.py` |
+| LogReg / Decision Tree / Random Forest / Gradient boosting / XGBoost / CySecBERT models, rolling temporal selection, EPSS stacking, isotonic calibration | `src/model.py` |
+| Day-0 NVD receipt parser (`CVSS v3/v4/v2`, URL tags), Drift Guard (PSI + missingness), receipt-aware operational model | `src/publication.py`, `src/drift.py`, `src/receipt_model.py` |
+| Network simulator, risk & cost model, explicit `upstream_host` DAG, `service_group` HA, `mitigation` weights | `src/simulate.py` |
+| Random / CVSS / EPSS rankings, Greedy, ILP (scipy HiGHS), 2/3-obj NSGA-II, multi-hop attack paths, batch downtime, robust SOCP cost, HA limits, Wave 1/2/3 schedule | `src/optimize.py` |
 | Backtest, extended + robustness experiments | `src/evaluate.py` |
-| Upload parsing, version matching, scanner findings | `src/inventory_import.py`, `src/versions.py` |
+| Upload parsing (`CSV`, `CycloneDX`, `SPDX`, `Trivy`, `Grype`), `24,335` NVD product matching, version matching | `src/inventory_import.py`, `src/versions.py` |
 | Persistence, accounts, roles, backups | `src/inventory_store.py`, `manage.py` |
 | Solver worker processes and async jobs | `src/jobs.py`, `src/planner_worker.py` |
 | Server (JSON API + static site, local or team mode, HTTPS) | `server.py`, `web/` (`web/account.js` for sign-in) |
@@ -599,13 +601,18 @@ KEV release 2026-11-20. This is a report-only test, not a model-selection fold.
 
 | Later-period model | PR-AUC (95% CVE interval) | Brier |
 |---|---|---|
-| Frozen XGBoost + EPSS | 0.019 [0.013, 0.036] | 0.003994 |
+| Frozen legacy XGBoost + EPSS | 0.015 [0.012, 0.023] | 0.004135 |
+| Receipt-aware XGBoost + CySecBERT + EPSS (`receipt_model.joblib`, pre-2025 trained) | 0.269 [0.208, 0.348] | 0.003560 |
+| Receipt-aware model alone, before the EPSS stacker (uncalibrated) | 0.036 [0.027, 0.052] | — |
 | EPSS baseline | 0.271 [0.205, 0.352] | 0.003456 |
 
 The later test exposes a combined temporal and input-distribution shift. It does not isolate a causal explanation.
 During verification after preliminary scoring, provider-prefixed CVSS vectors and the legacy model's missing-CVSS
 median were corrected, and the operational archive was backfilled for CVEs previously excluded by the CVSS-v3 filter.
-Those are disclosed data/parser corrections, not tuning choices. Results are in `results/publication/later_period.json`.
+Those are disclosed data/parser corrections, not tuning choices. Adding CVSS v4.0/v2 parsing to the receipt parser later
+also changed the frozen model's inputs, which moved its score from 0.019 [0.013, 0.036] to 0.015 [0.012, 0.023].
+
+Historical `<=2023` training rows contain later enrichment (`0%` unknown CPE vendor/product), whereas 2025 initial NVD receipts arrive with `100%` unknown CPEs, `27.2%` missing CVSS vectors, `25.8%` missing CWE, and `CVSS v4.0` records the original parser skipped. Keeping `model.joblib` frozen for the 2024 benchmark, `src/publication.py` now parses `CVSS v4.0`/`v2` and reference domains (`github`, `exploit-db`, `patchstack`, `msrc`, `kernel`), `src/drift.py` monitors missingness shift and CVSS PSI, and `src/receipt_model.py` trains only on pre-2025 data (`<=2023` masked to receipt-like missingness + `2024` receipts; 2024 validation chose `xgb_receipt` `0.0463` over `hgb_receipt` `0.0448`). **This model was designed after the 2025 collapse had been seen**, so the 2025 window is not a blind test for it. Its masking rates (35% of vectors and 28% of CWEs removed) approximate receipt missingness and were set by hand. On the 2025 Jan–Oct cohort (`39,639` CVEs) the stacked receipt model is level with EPSS (`0.269` vs `0.271`, paired gap `-0.002` `[-0.065, +0.055]`). On its own it scores `0.036`, well below EPSS (paired gap `-0.235` `[-0.316, -0.166]`): the stacked score is almost entirely the EPSS input. The receipt model removes the collapse; it does not add predictive value over EPSS on initial records. Results are in `results/publication/later_period.json`.
 The entire 2025 calendar year is not yet observable; the declared window intentionally ends in October.
 
 ### Uncertainty and training-score correction
@@ -677,4 +684,10 @@ Remaining evidence gaps: verified historical publication records; real pilot obs
 bounds for unresolved Windows CVEs; dependence-aware and retraining uncertainty. Startup/GA latency targets from the
 synopsis are not newly certified by these experiments.
 
-Final follow-up verification: 39 tests pass; JavaScript syntax checks pass; supervised reload, fresh health, pilot fixture reconciliation and isolated SQLite restore were verified. The pilot fixture is local test data, not a real pilot.
+### Drift Guard, SBOM Ingestion & Non-Linear Optimizer Upgrades
+
+- **Distribution-shift Drift Guard (`src/drift.py`, `src/refresh.py`):** Evaluates missing CPE/CVSS-vector shifts and CVSS Population Stability Index (`PSI`) before scoring `live_cves.parquet` (`150,888` rows, `severity="high"`, vendor unknown `0.0% -> 100.0%`, `AV=unknown 0.0% -> 27.2%`, `cvss_psi=0.1965`). Shifted Day-0 batches automatically route to `XGBoost + CySecBERT + Receipt + EPSS` (`receipt_model.joblib`), and `/api/health`, `/api/model`, and the Risk Model UI surface live drift diagnostics. Initial NVD receipts never carry CPE vendor/product, so in practice every receipt batch is flagged and routed to the receipt model; the guard documents why rather than choosing between models.
+- **Enterprise SBOM / Scanner Upload & Full Catalog (`src/inventory_import.py`, `server.py`, `web/upload.js`):** Accepts CycloneDX, SPDX, Trivy, and Grype JSON alongside CSV (these formats carry no exposure or criticality, so Trivy, Grype and CycloneDX findings default to `internet` / criticality 4 and SPDX packages to `internal` / 3) (with sample Trivy JSON generator `/api/sample_sbom`), lifts the 40-product upload limit on the real dataset to match across all `24,335` NVD products (`7,468` with open post-2022 CVEs), and parses optional `upstream_host`, `service_group`, and `mitigation` (`waf` ×0.50, `allowlist` ×0.55, `segmented` ×0.60, `mfa` ×0.70, `edr` ×0.75 on exposure; combined controls multiply, floored at ×0.25; assumed weights, not measured) columns (`topology_source="given"` when `upstream_host` is supplied).
+- **Non-Linear Multi-Objective Optimization & Wave Rollout (`src/optimize.py`, `src/planner_worker.py`, `server.py`, `web/pages.js`):** Adds transitive multi-hop attack-path propagation (`build_ext`), same-host reboot downtime consolidation (`batch_dt`), HA service-group concurrency limits (`ha_groups`), chance-constrained effort uncertainty (`robust_sigma`), 3-objective NSGA-II (`(-risk, cost, downtime)` via `obj3`), and phased Wave 1 / 2 / 3 scheduling + JSON remediation playbook export (`/api/waves`). ILP is linear, so with batching, robust budget or HA limits switched on, the ILP (and EPSS + ILP) picks are refilled through a constraint-aware greedy pass (`enforce_constraints`) to keep every plan feasible. In the planner, 3-objective mode still returns the highest-risk-removed plan within budget; the downtime objective shapes the front it is chosen from. Multi-hop propagation changed the attack-path objective, so the attack-path results above were rerun with `python src/evaluate.py --dataset real --extended-only` (and `--dataset synthetic`).
+
+Final follow-up verification: 39 baseline + 9 upgrade unit/HTTP integration tests pass; JavaScript syntax checks (`node --check`) pass across all `web/*.js` files. The pilot fixture is local test data, not a real pilot.

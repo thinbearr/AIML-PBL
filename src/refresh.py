@@ -14,8 +14,10 @@ import pandas as pd
 import build_real
 import ingest_real
 from common import ROOT, dataset, load_config
+from drift import assess_drift, reference_profile
 from model import stack_features
 from publication import attach_receipts, predictors
+from receipt_model import load_cached_desc_vectors, score_receipt_batch
 from text_embed import cached_vectors
 
 
@@ -53,25 +55,42 @@ def rescore():
         nvd = nvd[~nvd.id.isin(study_ids)]
     model_path = ds.proc / "model.joblib"
     model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    receipt_path = ds.proc / "receipt_model.joblib"
+    receipt_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest() if receipt_path.exists() else None
     catalog = json.loads((build_real.REAL / "kev.json").read_text(encoding="utf-8"))
     snaps = sorted(build_real.REAL.glob("epss/epss_*.csv.gz"))
     scored = pd.DataFrame()
+    drift_report = None
+    model_route = "legacy_model"
     if not nvd.empty:
         df = build_real.label_outcomes(build_real.features(nvd), catalog, cfg)
         df = build_real.add_epss(df, snaps, live=True)
         bundle = joblib.load(model_path)
-        train = pd.read_parquet(ds.raw, columns=["published", "cvss"])
-        median = train.loc[train.published <= pd.Timestamp(cfg["data"]["train_end"]), "cvss"].median()
+        train = pd.read_parquet(ds.raw, columns=["published", "cvss", "vendor", "product", "av", "cwe", "n_refs"])
+        train_slice = train[train.published <= pd.Timestamp(cfg["data"]["train_end"])]
+        median = train_slice["cvss"].median()
         df = attach_receipts(df, build_real.REAL / "receipts", median)
-        vectors = cached_vectors(df.pub_description, ds) if bundle["planner"].uses_text else None
-        scored = pd.concat([score_batch(df.iloc[i:i + 4096], bundle, vectors[i:i + 4096] if vectors is not None else None)
-                            for i in range(0, len(df), 4096)], ignore_index=True)
+        drift_report = assess_drift(reference_profile(train_slice), predictors(df))
+        if drift_report["drift_detected"] and receipt_path.exists():
+            rbundle = joblib.load(receipt_path)
+            rvecs = load_cached_desc_vectors(df.pub_description, ds)
+            probs, _ = score_receipt_batch(df, rbundle, rvecs)
+            scored = df.copy()
+            scored["p_exploit"] = probs
+            scored["split"] = np.where(scored.label.isna(), "unlabelled", "post_study")
+            model_route = rbundle["name"]
+        else:
+            vectors = cached_vectors(df.pub_description, ds) if bundle["planner"].uses_text else None
+            scored = pd.concat([score_batch(df.iloc[i:i + 4096], bundle, vectors[i:i + 4096] if vectors is not None else None)
+                                for i in range(0, len(df), 4096)], ignore_index=True)
         ranges = build_real.version_ranges(nvd, df)
         cols = list(ranges.columns.drop("cve_id"))
         grouped = {cid: group[cols].to_dict("records") for cid, group in ranges.groupby("cve_id")}
         scored["affected"] = [grouped.get(cid, []) for cid in scored.cve_id]
     from datetime import datetime, timezone
-    scored.attrs.update(model_sha256=model_hash, kev_release=catalog["dateReleased"],
+    scored.attrs.update(model_sha256=model_hash, receipt_model_sha256=receipt_hash,
+                        model_route=model_route, drift_report=drift_report,
+                        kev_release=catalog["dateReleased"],
                         refreshed_at=datetime.now(timezone.utc).isoformat(), removed_cves=removed,
                         epss_latest=snaps[-1].name[5:15] if snaps else None)
     target = ds.proc / "live_cves.parquet"

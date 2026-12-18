@@ -64,11 +64,25 @@ def later_period():
         inputs["pub_cvss"] = inputs.pub_cvss.fillna(getattr(bundle["featurizer"], "cvss_median", median))
         scores[key] = np.concatenate([score_batch(inputs.iloc[i:i+4096], bundle, vectors[i:i+4096] if vectors is not None else None).p_exploit.to_numpy()
                                       for i in range(0, len(df), 4096)])
+    receipt_path = dataset("real").proc / "receipt_model.joblib"
+    receipt_hash = None
+    if receipt_path.exists():
+        from receipt_model import load_cached_desc_vectors, score_receipt_batch
+        rbundle = joblib.load(receipt_path)
+        receipt_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+        rvecs = load_cached_desc_vectors(df.pub_description, dataset("real"))
+        # receipt_planner is the deployed score (model stacked with EPSS); receipt_model_only is the model's own
+        # signal before the EPSS stacker, reported so the EPSS contribution is visible.
+        scores["receipt_planner"], scores["receipt_model_only"] = score_receipt_batch(df, rbundle, rvecs)
     out = paired_intervals(df.label, scores)
     out.update(protocol=protocol, kev_release=catalog["dateReleased"],
                publication_model_available="publication_planner" in bundles,
+               receipt_model_available=receipt_path.exists(),
                receipt_coverage=float(df.receipt_created.notna().mean()),
-               model_sha256={k: hashlib.sha256((dataset("publication" if k.startswith("publication") else "real").proc / "model.joblib").read_bytes()).hexdigest() for k in bundles})
+               model_sha256={
+                   **{k: hashlib.sha256((dataset("publication" if k.startswith("publication") else "real").proc / "model.joblib").read_bytes()).hexdigest() for k in bundles},
+                   **({"receipt_planner": receipt_hash} if receipt_hash else {}),
+               })
     (ds.res / "later_period.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     predictions = df[["cve_id", "label"]].assign(**scores)
     predictions.to_csv(ds.res / "later_predictions.csv", index=False)

@@ -16,6 +16,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
   reused when present; a full model + backtest run takes ~15 min on CPU)
 - Synthetic study: `python run_pipeline.py`
 - Rerun exposure/effort sensitivity: `python src/evaluate.py --dataset real --sensitivity-only`.
+- Rerun only the attack-path experiment (after changing `build_ext`/`ext_risk`): `python src/evaluate.py --dataset real --extended-only` (and `--dataset synthetic`).
 - Compare pooled vs recent-year EPSS calibration: `python src/validation.py --calibration`.
 - Team password resets: `POST /api/workspaces/members/reset-password` requires an owner. Admin fallback: `python manage.py set-password USER`.
 - Refresh live scores: `python src/refresh.py`; `python serve.py 8000 --dataset real --no-browser` reloads automatically. `--retrain` rebuilds the fixed study first.
@@ -43,11 +44,10 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
    update the README tables.
 
 ## Where things are
-- Model bundle the server loads: `data/processed/real/model.joblib` (featurizer, all models, planner model, calibrator,
-  EPSS stacker). Each model on its own with a JSON score card: `data/processed/real/models/`.
+- Model bundles: `data/processed/real/model.joblib` (frozen 2024 benchmark: featurizer, all models, planner model, calibrator, EPSS stacker) and `data/processed/real/receipt_model.joblib` (Day-0 receipt-aware bundle trained strictly `<=2024`). `src/drift.py` checks batch shift in `src/refresh.py` and routes shifted receipts cleanly while recording `drift_report` and `model_route` on `live_cves.parquet`.
 - Metrics and backtest: `results/real/` (real), `results/` (synthetic). Config and assumptions: `config.yaml`.
-- Upload matching: `src/inventory_import.py`, `src/versions.py`. Accounts/roles/backups: `src/inventory_store.py`,
-  `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py`.
+- Upload matching: `src/inventory_import.py` (CSV plus CycloneDX, SPDX, Trivy, and Grype JSON SBOMs; `24,335` NVD product matching; `upstream_host`, `service_group`, `mitigation`), `src/versions.py`. Accounts/roles/backups: `src/inventory_store.py`,
+  `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py` (multi-hop `ext`, `batch_dt`, `robust_sigma`, `ha_groups`, `obj3`, `/api/waves`).
 - Page code: `web/pages.js`, `web/pages2.js`, `web/upload.js`; pages read `REAL()` (from `web/app.js`) to follow the
   served dataset.
 

@@ -222,9 +222,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", choices=["real", "synthetic"])
     parser.add_argument("--sensitivity-only", action="store_true")
+    parser.add_argument("--extended-only", action="store_true", help="rerun only the attack-path experiment")
     args = parser.parse_args()
     if args.sensitivity_only:
         ds = dataset(args.dataset or "real")
         run_sensitivity(load_scored(ds.name), load_config(ds.name), ds.res)
+    elif args.extended_only:
+        ds = dataset(args.dataset)
+        run_extended(load_scored(ds.name), load_config(ds.name), ds.res)
     else:
         main(args.dataset)

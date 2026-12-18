@@ -9,7 +9,11 @@ PAGES.planner.render = async v => {
       <label class="f">Strategy</label><div id="strat">${Object.entries(STRAT).map(([k, s]) => `<button aria-pressed="${k === ST.strategy}" class="opt ${k === ST.strategy ? "on" : ""}" data-s="${k}"><i class="dot" style="background:${s.color}"></i><span class="strategy-copy"><b>${s.name}</b><span>${s.desc}</span></span></button>`).join("")}</div>
       <label class="f" for="dt">Downtime window <span class="val"><span id="v-dt">${ST.dt}</span>% of total</span></label><input type="range" id="dt" min="5" max="60" value="${ST.dt}">
       <button aria-pressed="${ST.deps}" class="toggle ${ST.deps ? "on" : ""}" id="t-deps"><span>Respect dependencies<small>App patches need the host OS patch first</small></span><span class="sw"></span></button>
-      <button aria-pressed="${ST.ext}" class="toggle ${ST.ext ? "on" : ""}" id="t-ext"><span>Attack-path objective<small>Applies to NSGA-II · patching a gateway also lowers downstream risk</small></span><span class="sw"></span></button>
+      <button aria-pressed="${ST.ext}" class="toggle ${ST.ext ? "on" : ""}" id="t-ext"><span>Attack-path objective<small>Applies to NSGA-II · multi-hop downstream blast radius</small></span><span class="sw"></span></button>
+      <button aria-pressed="${ST.batchDt}" class="toggle ${ST.batchDt ? "on" : ""}" id="t-batch"><span>Host reboot batching<small>Consolidate downtime per host reboot window</small></span><span class="sw"></span></button>
+      <button aria-pressed="${ST.haGroups}" class="toggle ${ST.haGroups ? "on" : ""}" id="t-ha"><span>HA cluster limits<small>Keep ≥50% of each service_group online</small></span><span class="sw"></span></button>
+      <button aria-pressed="${ST.robustSigma > 0}" class="toggle ${ST.robustSigma > 0 ? "on" : ""}" id="t-rob"><span>Robust budget guard<small>Chance-constrained σ=0.2 effort buffer (NSGA-II)</small></span><span class="sw"></span></button>
+      <button aria-pressed="${ST.obj3}" class="toggle ${ST.obj3 ? "on" : ""}" id="t-obj3"><span>3-objective NSGA-II<small>Balance risk, effort &amp; downtime simultaneously</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.hindsight}" class="toggle ${ST.hindsight ? "on" : ""}" id="t-hind"><span>Hindsight (reveal later KEV)<small>Backtest outcomes — hidden by default</small></span><span class="sw"></span></button></div></aside>
     <div id="pl-main" style="position:relative"></div></div>`;
   const planner = $("#pl-main");
@@ -24,19 +28,30 @@ PAGES.planner.render = async v => {
   };
   const drawMain = () => {
     const p = ST.plan;
+    const dtSaved = p.raw_downtime_used != null && p.raw_downtime_used > p.downtime_used ? ` (saved ${nf(p.raw_downtime_used - p.downtime_used, 1)} h via batching)` : "";
     $("#pl-main").innerHTML = `<div class="grid g4" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
       ${kpi("Patches selected", p.n_selected, `of ${ST.meta.patches} candidates · ${p.hosts_touched} hosts`)}
-      ${kpi("Effort used", nf(p.cost_used) + " h", `budget ${nf(p.budget)} h`, "", `<div class="bar"><i style="width:${Math.min(100, p.cost_used / p.budget * 100)}%"></i></div>`)}
-      ${kpi("Modelled risk removed", pc(p.risk_removed_pct, 1), ST.ext ? `attack-path-aware: ${pc(p.ext_removed_pct, 1)}` : "expected-exploitation weighted", "acc")}
+      ${kpi("Effort used", nf(p.cost_used) + " h", `budget ${nf(p.budget)} h${p.robust_sigma > 0 ? " (robust σ=" + p.robust_sigma + ")" : ""}`, "", `<div class="bar"><i style="width:${Math.min(100, p.cost_used / p.budget * 100)}%"></i></div>`)}
+      ${kpi("Modelled risk removed", pc(p.risk_removed_pct, 1), ST.ext ? `attack-path-aware: ${pc(p.ext_removed_pct, 1)}` : `downtime ${nf(p.downtime_used, 1)} h${dtSaved}`, "acc")}
       ${kpi("Later-exploited covered", ST.hindsight ? (p.unobservable && !p.exposures_total ? "Not yet observable" : pc(p.exposure_coverage_pct, 1)) : "· · ·", ST.hindsight ? `${p.unobservable ? nf(p.unobservable) + " host–CVE outcomes not yet observable · " : ""}of ${p.exposures_total} exposures · ${p.exploited_covered} of ${p.total_exploited} host–CVE instances (${pc(p.coverage_pct, 1)})` : "hidden until hindsight is on", "amb")}
-      ${kpi("Solve time", nf(p.runtime_s, 2) + " s", STRAT[p.strategy].name)}</div>
+      ${kpi("Solve time", nf(p.runtime_s, 2) + " s", `${STRAT[p.strategy].name} · topo: ${p.topology_source || "simulated"}`)}</div>
     <div class="card mt" id="cmpcard"><div class="head"><div class="grow"><h3>How every strategy does at this budget</h3><div class="sub">Same inventory, same ${budgetPercent(p.pct)}% budget. Computing the full set (NSGA-II included) takes a moment the first time.</div></div></div><div id="cmp-body"><div class="skel" style="width:70%"></div></div></div>
-    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div>
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div style="flex:1;min-width:200px"><input type="text" id="pl-q" aria-label="Filter by host or product" placeholder="Filter by host or product…" value="${esc(filter)}"></div><div class="chips" id="pl-ex">${["internet", "dmz", "internal"].map(e => `<button aria-pressed="${exps.has(e)}" class="chip ${exps.has(e) ? "on" : ""}" data-e="${e}">${e}</button>`).join("")}</div></div><div id="pl-table"></div></div>`;
+    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="waves-btn">Generate 3-wave schedule</button><button class="btn ghost sm" id="playbook" ${p.plan.length ? "" : "disabled"}>Remediation JSON</button><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div style="flex:1;min-width:200px"><input type="text" id="pl-q" aria-label="Filter by host or product" placeholder="Filter by host or product…" value="${esc(filter)}"></div><div class="chips" id="pl-ex">${["internet", "dmz", "internal"].map(e => `<button aria-pressed="${exps.has(e)}" class="chip ${exps.has(e) ? "on" : ""}" data-e="${e}">${e}</button>`).join("")}</div></div><div id="pl-table"></div><div id="waves-out" class="mt"></div></div>`;
     drawTable();
     $("#pl-q").oninput = debounce(e => { filter = $("#pl-q").value.toLowerCase(); drawTable(); }, 150);
     $$("#pl-ex .chip").forEach(c => c.onclick = () => { exps.has(c.dataset.e) ? exps.delete(c.dataset.e) : exps.add(c.dataset.e); press(c, !c.classList.contains("on")); drawTable(); });
     $("#csv").onclick = () => { if (!p.plan.length) return; const cols = Object.keys(p.plan[0]); const csv = [cols.join(",")].concat(p.plan.map(r => cols.map(k => JSON.stringify(r[k])).join(","))).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "patch_plan.csv"; a.click(); };
+    $("#playbook").onclick = () => { if (!p.plan.length) return; const pbDoc = { generated_at: new Date().toISOString(), strategy: p.strategy, budget_pct: p.pct, topology_source: p.topology_source, actions: p.plan.map(r => ({ host: r.host, product: r.product, top_cve: r.top_cve, p_exploit: r.top_p, requires_patch_id: r.requires >= 0 ? r.requires : null, action: r.product.includes("windows") ? `Apply the Windows security update that fixes ${r.top_cve} on ${r.host}` : `Upgrade ${r.product} on ${r.host} to a release that fixes ${r.top_cve}` })) }; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(pbDoc, null, 2)], { type: "application/json" })); a.download = "remediation_playbook.json"; a.click(); };
+    $("#waves-btn").onclick = async () => {
+      const box = $("#waves-out"), btn = $("#waves-btn");
+      btn.disabled = true; btn.textContent = "Scheduling waves…";
+      try {
+        const w = await api("/api/waves", planParams());
+        box.innerHTML = `<h3>Multi-Wave Rollout Schedule</h3><div class="grid g3 mt">${w.waves.map(wv => `<div class="card flat"><div class="kick" style="margin-bottom:4px">${nf(wv.budget_frac * 100, 0)}% cap</div><h4>${esc(wv.label)}</h4><p class="small"><b>${wv.n_selected}</b> patches · ${nf(wv.cost_used, 1)} h · dt ${nf(wv.downtime_used, 1)} h · +${nf(wv.risk_removed_pct, 1)}% risk</p><ul class="small" style="padding-left:16px;margin:0;color:var(--ink2)">${wv.patches.slice(0, 5).map(pt => `<li><b>${esc(pt.host)}</b>: ${esc(pt.product)} (${esc(pt.top_cve)})</li>`).join("")}${wv.patches.length > 5 ? `<li class="mut">+ ${wv.patches.length - 5} more patches</li>` : ""}</ul></div>`).join("")}</div>`;
+      } catch (e) { toast("Wave error: " + e.message); }
+      finally { btn.disabled = false; btn.textContent = "Regenerate 3-wave schedule"; }
+    };
     if (ST.strategies) drawCompare();
   };
   const drawTable = () => {
@@ -84,6 +99,10 @@ PAGES.planner.render = async v => {
   $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); refresh(); });
   $("#t-deps").onclick = e => { ST.deps = !ST.deps; press(e.currentTarget, ST.deps); refresh(); };
   $("#t-ext").onclick = e => { ST.ext = !ST.ext; press(e.currentTarget, ST.ext); refresh(); };
+  $("#t-batch").onclick = e => { ST.batchDt = !ST.batchDt; press(e.currentTarget, ST.batchDt); refresh(); };
+  $("#t-ha").onclick = e => { ST.haGroups = !ST.haGroups; press(e.currentTarget, ST.haGroups); refresh(); };
+  $("#t-rob").onclick = e => { ST.robustSigma = ST.robustSigma > 0 ? 0 : 0.2; press(e.currentTarget, ST.robustSigma > 0); refresh(); };
+  $("#t-obj3").onclick = e => { ST.obj3 = !ST.obj3; press(e.currentTarget, ST.obj3); refresh(); };
   $("#t-hind").onclick = e => { ST.hindsight = !ST.hindsight; press(e.currentTarget, ST.hindsight); rerender(); };
   refresh();
 };
@@ -191,8 +210,10 @@ PAGES.evidence.render = async (v, token) => {
   };
   let budget = 0.2;
   if (mod.later_period) {
-    const later = mod.later_period, ml = later.models.legacy_planner, ep = later.models.epss;
-    v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>Later-period check with publication-time inputs</h3><p>${esc(later.protocol.later_test_start)} to ${esc(later.protocol.later_test_end)}: ${nf(later.n)} CVEs, ${nf(later.positives)} added to KEV within 365 days. This check does not select a replacement model.</p><p>Frozen planner PR-AUC <b>${nf(ml.pr_auc, 3)}</b> versus EPSS <b>${nf(ep.pr_auc, 3)}</b>. Paired gap: ${nf(ml.paired_ap_gap, 3)}; 95% CVE-bootstrap interval [${ml.paired_ap_gap_ci95.map(x=>nf(x,3)).join(", ")}].</p><p>Historical training used enriched NVD records. Original receipt inputs expose a distribution mismatch. No publication-time replacement model is available because the archive returned no receipts for the training years.</p></section>`);
+    const later = mod.later_period, ml = later.models.legacy_planner, rp = later.models.receipt_planner,
+      ro = later.models.receipt_model_only, ep = later.models.epss;
+    const ci = m => `[${m.pr_auc_ci95.map(x => nf(x, 3)).join(", ")}]`;
+    v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>Later-period check with publication-time inputs</h3><p>${esc(later.protocol.later_test_start)} to ${esc(later.protocol.later_test_end)}: ${nf(later.n)} CVEs, ${nf(later.positives)} added to KEV within 365 days, scored from their initial NVD records.</p><p>The frozen 2024 planner scores PR-AUC <b>${nf(ml.pr_auc, 3)}</b> here versus EPSS <b>${nf(ep.pr_auc, 3)}</b>: it was trained on enriched records, and initial records lack the vendor/product fields those carried.</p>${rp ? `<p>The receipt-aware model (trained on data up to 2024, after this collapse was seen) scores <b>${nf(rp.pr_auc, 3)}</b> ${ci(rp)} once stacked with EPSS, level with EPSS (paired gap ${rp.paired_ap_gap >= 0 ? "+" : ""}${nf(rp.paired_ap_gap, 3)}).${ro ? ` On its own, before the EPSS stacker, it scores <b>${nf(ro.pr_auc, 3)}</b> ${ci(ro)}: almost all of the stacked score comes from EPSS.` : ""} It removes the collapse; it does not beat EPSS.</p>` : `<p>Paired gap: ${nf(ml.paired_ap_gap, 3)}; 95% CVE-bootstrap interval [${ml.paired_ap_gap_ci95.map(x=>nf(x,3)).join(", ")}].</p>`}</section>`);
   }
   if (mod.uncertainty && mod.inventory_uncertainty) {
     const p = mod.uncertainty.models.planner;

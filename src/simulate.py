@@ -12,6 +12,27 @@ import pandas as pd
 from common import load_config, ensure_dirs, dataset
 
 IMPACT = {"H": 0.56, "L": 0.22, "N": 0.0, "unknown": 0.56}
+MITIGATION_WEIGHTS = {
+    "": 1.0,
+    "none": 1.0,
+    "waf": 0.50,
+    "segmented": 0.60,
+    "mfa": 0.70,
+    "edr": 0.75,
+    "allowlist": 0.55,
+}
+
+
+def mitigation_factor(raw):
+    """Multiplicative exposure attenuation from compensating controls (floored at 0.25)."""
+    if raw is None or (isinstance(raw, float) and np.isnan(raw)):
+        return 1.0
+    factor = 1.0
+    for token in str(raw).lower().replace(";", ",").replace("+", ",").split(","):
+        key = token.strip().replace("-", "_")
+        if key in MITIGATION_WEIGHTS:
+            factor *= MITIGATION_WEIGHTS[key]
+    return float(max(0.25, factor))
 
 
 def patch_risk(sub, crit, ew):
@@ -109,13 +130,31 @@ def build_from_items(cves, cfg, items, seed):
     first = items.drop_duplicates("host").reset_index(drop=True)
     hosts = pd.DataFrame({"host": first["host"], "exposure": first["exposure"],
                           "criticality": first["criticality"].astype(int)})
-    exposure = hosts["exposure"].to_numpy()
-    inet, dmz = np.flatnonzero(exposure == "internet"), np.flatnonzero(exposure == "dmz")
-    parent = np.full(len(hosts), -1)   # illustrative topology, as in the simulator
-    for i in range(len(hosts)):
-        pool = dmz if exposure[i] == "internal" else inet if exposure[i] == "dmz" else []
-        if len(pool):
-            parent[i] = int(rng.choice(pool))
+    hosts["service_group"] = first["service_group"].fillna("").astype(str) if "service_group" in first else ""
+    hosts["mitigation"] = first["mitigation"].fillna("none").astype(str) if "mitigation" in first else "none"
+    hmap = {h: i for i, h in enumerate(hosts["host"])}
+    has_given_topo = "upstream_host" in first and first["upstream_host"].fillna("").astype(str).str.strip().ne("").any()
+    parent = np.full(len(hosts), -1)
+    if has_given_topo:
+        for i, up in enumerate(first["upstream_host"].fillna("").astype(str).str.strip()):
+            p = hmap.get(up, -1)
+            if p >= 0 and p != i:
+                # Reject edges that create a cycle back to i.
+                cur, seen = p, {i}
+                while cur >= 0 and cur not in seen:
+                    seen.add(cur)
+                    cur = int(parent[cur])
+                if cur < 0:
+                    parent[i] = p
+        hosts["topology_source"] = "given"
+    else:
+        exposure = hosts["exposure"].to_numpy()
+        inet, dmz = np.flatnonzero(exposure == "internet"), np.flatnonzero(exposure == "dmz")
+        for i in range(len(hosts)):
+            pool = dmz if exposure[i] == "internal" else inet if exposure[i] == "dmz" else []
+            if len(pool):
+                parent[i] = int(rng.choice(pool))
+        hosts["topology_source"] = "simulated"
     hosts["parent"] = parent
     ptype = cves.drop_duplicates("product").set_index("product")["ptype"].to_dict()
     byid = cves.set_index("cve_id")
@@ -126,11 +165,11 @@ def build_from_items(cves, cfg, items, seed):
         pid_of = {prod: len(rows) + k for k, prod in enumerate(mine["product"])}   # products are unique per host
         for it in mine.itertuples():
             sub = byid.loc[sorted(it.cve_ids)].reset_index()
-            ew = nc["exposure_weight"][h.exposure]
+            ew = nc["exposure_weight"][h.exposure] * mitigation_factor(h.mitigation)
             risk, benefit, benefit_epss = patch_risk(sub, h.criticality, ew)
             t = ptype.get(it.product, "app")
-            effort = it.effort if pd.notna(it.effort) else nc["base_effort_hours"][t]
-            down = it.downtime if pd.notna(it.downtime) else nc["downtime_hours"][t]
+            effort = it.effort if pd.notna(it.effort) else nc["base_effort_hours"].get(t, nc["base_effort_hours"]["app"])
+            down = it.downtime if pd.notna(it.downtime) else nc["downtime_hours"].get(t, nc["downtime_hours"]["app"])
             requires = -1
             if it.requires:
                 if it.requires in pid_of and it.requires != it.product:
@@ -142,6 +181,7 @@ def build_from_items(cves, cfg, items, seed):
                          "benefit": benefit, "benefit_epss": benefit_epss, "cost": float(effort + nc["downtime_penalty"] * down * h.criticality),
                          "downtime": float(down), "requires": requires, "exposure": h.exposure,
                          "criticality": int(h.criticality), "n_cves": len(sub),
+                         "service_group": h.service_group, "mitigation": h.mitigation,
                          "effort_source": "given" if pd.notna(it.effort) else "estimate"})
             links.append(pd.DataFrame({"patch_id": pid, "cve_id": sub["cve_id"].to_numpy(), "risk": risk,
                                        "cvss": sub["cvss"].to_numpy(), "epss": sub["epss"].to_numpy(),

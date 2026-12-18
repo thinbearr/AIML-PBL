@@ -35,6 +35,7 @@ WEB = ROOT / "web"
 sys.path.insert(0, str(ROOT / "src"))
 from common import dataset, load_config  # noqa: E402
 import model as model_mod  # noqa: E402,F401  (needed to unpickle the featurizer)
+from drift import assess_drift, reference_profile
 from explain import TreeAttribution, explain_stacker
 from publication import predictors
 from operations import refresh_health
@@ -43,7 +44,7 @@ from data_synth import PRODUCTS  # noqa: E402
 from inventory_import import parse as parse_inventory  # noqa: E402
 from inventory_store import AuthError, Forbidden, InventoryChanged, InventoryStore  # noqa: E402
 from jobs import Busy, Jobs, SolverPool  # noqa: E402
-from optimize import build_ext, ext_benefit, pick_from_front  # noqa: E402
+from optimize import Problem, build_ext, ext_benefit, pick_from_front  # noqa: E402
 from simulate import IMPACT, build_from_items, build_inventory  # noqa: E402
 from versions import RangeIndex  # noqa: E402
 
@@ -54,8 +55,9 @@ ROLE_RANK = {"viewer": 0, "editor": 1, "owner": 2}
 
 # Study data, filled by load_study(). Kept out of import time so solver worker processes (which re-import the
 # main module on Windows) stay small.
-DS = cfg = SCORED = OPEN_CVES = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
+DS = cfg = SCORED = OPEN_CVES = OPEN_CVES_ALL = ALL_KNOWN = RAWDF = MODEL = MODEL_METRICS = XBG = GROUPS = RANGES = PLANNER = EMB = None
 LIVE_INFO = None
+DRIFT_INFO = None
 OPERATIONAL = None
 TREE_EXPLAINER = None
 STACK_BACKGROUND = None
@@ -64,9 +66,10 @@ POOL = SolverPool(0)
 
 
 def load_study(name=None):
-    global DS, cfg, SCORED, OPEN_CVES, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
-    global TREE_EXPLAINER, LIVE_INFO, OPERATIONAL, STACK_BACKGROUND
+    global DS, cfg, SCORED, OPEN_CVES, OPEN_CVES_ALL, ALL_KNOWN, RAWDF, MODEL, MODEL_METRICS, XBG, BASE_RAW, GROUPS, RANGES, PLANNER, EMB
+    global TREE_EXPLAINER, LIVE_INFO, DRIFT_INFO, OPERATIONAL, STACK_BACKGROUND
     LIVE_INFO = None
+    DRIFT_INFO = None
     DS = dataset(name)
     cfg = load_config(DS.name)
     needed = [DS.proc / "scored_cves.parquet", DS.proc / "model.joblib", DS.res / "model_metrics.json", DS.raw]
@@ -94,20 +97,27 @@ def load_study(name=None):
         corrections, removed = live.attrs.get("study_corrections", []), live.attrs.get("removed_cves", [])
         if "study_ranges" in live.attrs:
             affected = pd.DataFrame(live.attrs["study_ranges"])
-        LIVE_INFO = {k: live.attrs.get(k) for k in ("model_sha256", "kev_release", "epss_latest", "refreshed_at")}
+        LIVE_INFO = {k: live.attrs.get(k) for k in ("model_sha256", "receipt_model_sha256", "model_route", "kev_release", "epss_latest", "refreshed_at")}
         LIVE_INFO.update(cves=len(live), unlabelled=int(live.label.isna().sum()) if len(live) else 0,
                          corrected_study_cves=len(corrections), withdrawn_cves=len(removed))
+        DRIFT_INFO = live.attrs.get("drift_report")
         live.attrs.clear()
         if len(live):
             ranges = [{"cve_id": cid, **entry} for cid, entries in zip(live.cve_id, live.pop("affected"))
                       for entry in entries]
             if ranges:
                 affected = pd.concat([affected, pd.DataFrame(ranges)], ignore_index=True)
+            if DRIFT_INFO is None and DS.name == "real":
+                train_rows = RAWDF[RAWDF.published <= pd.Timestamp(cfg["data"]["train_end"])]
+                DRIFT_INFO = assess_drift(reference_profile(train_rows), predictors(live))
             RAWDF = pd.concat([RAWDF, live.set_index("cve_id")])
             SCORED = pd.concat([SCORED, live.reindex(columns=SCORED.columns)], ignore_index=True)
     OPERATIONAL = operational_catalogue(SCORED, corrections, removed)
     OPEN_CVES = OPERATIONAL[OPERATIONAL.split.isin(["test", "post_study", "unlabelled"]) &
                             OPERATIONAL["product"].isin(KNOWN)].reset_index(drop=True)
+    OPEN_CVES_ALL = OPERATIONAL[OPERATIONAL.split.isin(["test", "post_study", "unlabelled"]) &
+                                (OPERATIONAL["product"] != "unknown")].reset_index(drop=True)
+    ALL_KNOWN = (set(OPERATIONAL["product"].dropna().unique()) - {"unknown"}) | KNOWN
     train_ids = SCORED.loc[SCORED.split == "train", "cve_id"].sample(80, random_state=cfg["seed"])
     XBG = planner_matrix(list(train_ids))
     BASE_RAW = float(PLANNER.raw(XBG).mean())  # average model score of a typical CVE
@@ -177,6 +187,8 @@ class Inv:
         self.cache = OrderedDict()     # solver key -> Future, shared by concurrent identical requests
         self.solver_lock = threading.Lock()
         self.source, self.name, self.report = "synthetic", None, None
+        self.topology_source = (str(hosts["topology_source"].iloc[0])
+                                if "topology_source" in hosts and len(hosts) else "simulated")
         self.layout = self._layout()
 
     def arrays(self, deps):
@@ -185,7 +197,9 @@ class Inv:
                 "downtime": p.downtime.to_numpy(float),
                 "requires": p.requires.to_numpy(int) if deps else np.full(len(p), -1),
                 "max_cvss": p.max_cvss.to_numpy(float), "sum_epss": p.sum_epss.to_numpy(float),
-                "benefit_epss": p.benefit_epss.to_numpy(float)}
+                "benefit_epss": p.benefit_epss.to_numpy(float),
+                "host": p.host.to_numpy(),
+                "service_group": p.service_group.fillna("").to_numpy() if "service_group" in p else np.full(len(p), "")}
 
     def _layout(self):
         h = self.hosts
@@ -212,12 +226,15 @@ def build_upload(body):
     text, name = body.get("csv", ""), body.get("name", "upload.csv")
     if not isinstance(text, str) or not isinstance(name, str):
         raise ValueError("csv and name must be strings.")
-    items, report, cols, df = parse_inventory(text, OPERATIONAL, OPEN_CVES, RANGES, KNOWN)
+    open_pool = OPEN_CVES_ALL if OPEN_CVES_ALL is not None else OPEN_CVES
+    known_pool = ALL_KNOWN if ALL_KNOWN is not None else KNOWN
+    items, report, cols, df = parse_inventory(text, OPERATIONAL, open_pool, RANGES, known_pool)
     hosts, patches, links, dropped = build_from_items(OPERATIONAL, cfg, items, cfg["seed"])
     inv = Inv(hosts, patches, links, cfg["seed"])
     inv.source, inv.name, inv.report = "upload", name, report
     report.update({"cves": int(links.cve_id.nunique()), "instances": int(len(links)), "patches": int(len(patches)),
                    "total_cost": float(patches.cost.sum()), "dropped_requirements": dropped[:25],
+                   "topology_source": inv.topology_source,
                    "dataset": DS.name,
                    "top_hosts": inv.hosts.sort_values("initial_risk", ascending=False).head(8)[
                        ["host", "exposure", "criticality", "initial_risk"]].round(2).to_dict("records")})
@@ -225,12 +242,23 @@ def build_upload(body):
         report["notes"].append(f"{len(dropped)} prerequisites named a product that is not a patch on the same host "
                                "and were ignored.")
     # Keep only the inventory columns used for matching and reporting.
+    if text.lstrip().startswith(("{", "[")):
+        return inv, {"csv": df.to_csv(index=False), "name": name}
     return inv, {"csv": df[list(dict.fromkeys(cols.values()))].to_csv(index=False), "name": name}
 
 
 # ---------------------------------------------------------------- planning
-def solve(inv, strategy, pct, dt_frac, deps, ext):
-    key = (strategy, pct, dt_frac, deps, ext)
+def opt_flags(q):
+    return (
+        choice(q, "batch_dt", "0", ("0", "1")) == "1",
+        number(q1(q, "robust_sigma", "0"), "robust_sigma", 0, 0.5),
+        choice(q, "ha_groups", "0", ("0", "1")) == "1",
+        choice(q, "obj3", "0", ("0", "1")) == "1",
+    )
+
+
+def solve(inv, strategy, pct, dt_frac, deps, ext, flags=(False, 0.0, False, False)):
+    key = (strategy, pct, dt_frac, deps, ext, flags)
     with inv.solver_lock:
         fut = inv.cache.get(key)
         owner = fut is None
@@ -250,10 +278,12 @@ def solve(inv, strategy, pct, dt_frac, deps, ext):
     return fut.result()
 
 
-def solve_uncached(inv, strategy, pct, dt_frac, deps, ext):
+def solve_uncached(inv, strategy, pct, dt_frac, deps, ext, flags=(False, 0.0, False, False)):
     oc = cfg["optimize"]
+    batch_dt, robust_sigma, ha_groups, obj3 = flags
     args = (inv.arrays(deps), pct / 100 * inv.T, dt_frac * inv.D, strategy,
-            inv.ext if (ext and strategy == "ml_nsga2") else None, cfg["seed"], oc["nsga_pop"], oc["nsga_gens"], 20)
+            inv.ext if (ext and strategy == "ml_nsga2") else None, cfg["seed"], oc["nsga_pop"], oc["nsga_gens"], 20,
+            batch_dt, robust_sigma, ha_groups, obj3)
     if strategy in POOLED:
         return POOL.run(planner_worker.solve, *args)
     return planner_worker.solve(*args)
@@ -288,11 +318,19 @@ def params(q):
             choice(q, "deps", "1", ("0", "1")) == "1", choice(q, "ext", "0", ("0", "1")) == "1")
 
 
-def summarize(inv, x, strategy, rt):
+def summarize(inv, x, strategy, rt, flags=(False, 0.0, False, False)):
     sel = inv.patches[x]
     lk = inv.links[inv.links.patch_id.isin(sel.patch_id)]
-    return {"strategy": strategy, "runtime_s": rt, "n_selected": int(x.sum()), "cost_used": float(sel.cost.sum()),
-            "downtime_used": float(sel.downtime.sum()),
+    batch_dt, robust_sigma, ha_groups, _ = flags
+    cost_used = float(sel.cost.sum())
+    dt_used = float(sel.downtime.sum())
+    raw_dt = dt_used
+    if batch_dt or robust_sigma > 0 or ha_groups:
+        pb = Problem(inv.patches, inv.T, inv.D, batch_downtime=batch_dt, robust_sigma=robust_sigma, ha_groups=ha_groups)
+        ec, edt, _ = pb.eval_constraints(x[None, :])
+        cost_used, dt_used = float(ec[0]), float(edt[0])
+    return {"strategy": strategy, "runtime_s": rt, "n_selected": int(x.sum()), "cost_used": cost_used,
+            "downtime_used": dt_used, "raw_downtime_used": raw_dt,
             "risk_removed_pct": 100 * float(sel.benefit.sum()) / inv.total_risk if inv.total_risk else 0.0,
             "ext_removed_pct": 100 * float(ext_benefit(x, inv.ext)[0]) / inv.ext_total if inv.ext_total else 0.0,
             "hosts_touched": int(sel.host.nunique()), "exploited_covered": int(lk.label.sum()),
@@ -304,7 +342,8 @@ def summarize(inv, x, strategy, rt):
 
 def api_plan(q, inv):
     strategy, pct, dt, deps, ext = params(q)
-    x, rt = solve(inv, strategy, pct, dt, deps, ext)
+    flags = opt_flags(q)
+    x, rt = solve(inv, strategy, pct, dt, deps, ext, flags)
     sel = inv.patches[x]
     unknown_per = inv.links[inv.links.label.isna()].groupby("patch_id").size()
     exp_per = inv.links[inv.links.label == 1].groupby("patch_id").size()
@@ -317,6 +356,8 @@ def api_plan(q, inv):
                      "requires": int(r.requires), "top_cve": top.cve_id, "top_p": round(float(top.p_exploit), 3),
                      "ratio": round(r.benefit / r.cost, 3), "exploited": int(exp_per.get(r.patch_id, 0)),
                      "unobservable": int(unknown_per.get(r.patch_id, 0)),
+                     "service_group": getattr(r, "service_group", ""),
+                     "mitigation": getattr(r, "mitigation", "none"),
                      "effort_source": getattr(r, "effort_source", "estimate")})
     patched = set(sel.host)
     resid = inv.patches.assign(sel=x).loc[lambda d: ~d.sel].groupby("host").benefit.sum()
@@ -324,17 +365,19 @@ def api_plan(q, inv):
               "x": float(inv.layout[i][0]), "y": float(inv.layout[i][1]), "initial": float(h.initial_risk),
               "residual": float(resid.get(h.host, 0.0)), "patched": h.host in patched}
              for i, h in enumerate(inv.hosts.itertuples())]
-    return {**summarize(inv, x, strategy, rt), "inventory_id": inv.inventory_id, "pct": pct,
+    return {**summarize(inv, x, strategy, rt, flags), "inventory_id": inv.inventory_id, "pct": pct,
             "budget": pct / 100 * inv.T, "total_cost": inv.T, "total_exploited": inv.total_exploited,
-            "plan": rows, "hosts": hosts}
+            "topology_source": inv.topology_source, "batch_dt": flags[0], "robust_sigma": flags[1],
+            "ha_groups": flags[2], "obj3": flags[3], "plan": rows, "hosts": hosts}
 
 
 def api_strategies(q, inv):
     _, pct, dt, deps, ext = params(q)
+    flags = opt_flags(q)
     summaries = []
     for strategy in STRATS:
-        selected, runtime = solve(inv, strategy, pct, dt, deps, ext)
-        summaries.append(summarize(inv, selected, strategy, runtime))
+        selected, runtime = solve(inv, strategy, pct, dt, deps, ext, flags)
+        summaries.append(summarize(inv, selected, strategy, runtime, flags))
     return summaries
 
 
@@ -547,6 +590,7 @@ def api_model(_):
             "uncertainty": evidence(res / "cve_uncertainty.json"),
             "inventory_uncertainty": evidence(res / "inventory_uncertainty.json"),
             "later_period": evidence(ROOT / "results/publication/later_period.json") if DS.name == "real" else None,
+            "drift": DRIFT_INFO if DS.name == "real" else None,
             "importance": pd.read_csv(res / "feature_importance.csv").head(15).to_dict("records"),
             "calibration": pd.read_csv(res / "calibration_curve.csv").to_dict("records"),
             "sensitivity": pd.read_csv(res / "cost_sensitivity.csv").to_dict("records"),
@@ -637,12 +681,13 @@ def api_pareto(q, inv):
     gens = number(q1(q, "gens", "60"), "gens", 1, 150, int)
     pct = number(q1(q, "pct", "20"), "pct", 0, 40)
     ext = choice(q, "ext", "0", ("0", "1")) == "1"
+    flags = opt_flags(q)
     snaps, fr, rt = POOL.run(planner_worker.pareto, inv.arrays(True), 0.4 * inv.T,
                              cfg["optimize"]["downtime_fraction"] * inv.D, pop, gens, inv.ext if ext else None,
-                             cfg["seed"], inv.T)
+                             cfg["seed"], inv.T, *flags)
     xb = pick_from_front(fr, pct / 100 * inv.T)
     P = inv.patches
-    ilp_x = solve(inv, "ml_ilp", pct, cfg["optimize"]["downtime_fraction"], True, False)[0]
+    ilp_x = solve(inv, "ml_ilp", pct, cfg["optimize"]["downtime_fraction"], True, False, flags)[0]
     if ext:
         got, ilp = float(ext_benefit(xb, inv.ext)[0]), float(ext_benefit(ilp_x, inv.ext)[0])
         total = float(ext_benefit(np.ones(len(xb), bool), inv.ext)[0])
@@ -650,7 +695,37 @@ def api_pareto(q, inv):
         got, ilp, total = float(P.benefit.to_numpy()[xb].sum()), float(P.benefit.to_numpy()[ilp_x].sum()), inv.total_risk
     return {"snapshots": snaps, "runtime_s": rt, "selected": got, "ilp": ilp, "gap_pct": 100 * (ilp - got) / ilp if ilp else None,
             "selected_cost_pct": float(100 * P.cost.to_numpy()[xb].sum() / inv.T),
-            "total": total, "pct": pct, "ext": ext, "pop": pop, "gens": gens}
+            "total": total, "pct": pct, "ext": ext, "pop": pop, "gens": gens, "obj3": flags[3]}
+
+
+def api_waves(q, inv):
+    """Phased maintenance schedule: Wave 1 (Emergency), Wave 2 (Maintenance), Wave 3 (Backlog)."""
+    _, _, dt, deps, ext = params(q)
+    flags = opt_flags(q)
+    waves = POOL.run(planner_worker.waves, inv.arrays(deps), dt, deps, inv.ext if ext else None,
+                     cfg["seed"], flags[0], flags[1], flags[2])
+    out = []
+    for w in waves:
+        sel = inv.patches[w["mask"]].sort_values("benefit", ascending=False)
+        patches = []
+        for r in sel.itertuples():
+            top = inv.top.loc[r.patch_id]
+            cmd = (f"Apply the Windows security update that fixes {top.cve_id} on {r.host}" if "windows" in r.product
+                   else f"Upgrade {r.product} on {r.host} to a release that fixes {top.cve_id}")
+            patches.append({
+                "patch_id": int(r.patch_id), "host": r.host, "product": r.product, "ptype": r.ptype,
+                "exposure": r.exposure, "cost": round(float(r.cost), 2), "downtime": float(r.downtime),
+                "benefit": round(float(r.benefit), 3), "top_cve": top.cve_id, "top_p": round(float(top.p_exploit), 3),
+                "action": cmd,
+            })
+        out.append({
+            "wave": w["wave"], "label": w["label"], "budget_frac": w["budget_frac"],
+            "n_selected": w["n_selected"], "cost_used": round(w["cost_used"], 2),
+            "downtime_used": round(w["downtime_used"], 2),
+            "risk_removed_pct": round(100 * w["benefit"] / inv.total_risk, 1) if inv.total_risk else 0.0,
+            "patches": patches,
+        })
+    return {"inventory_id": inv.inventory_id, "total_cost": inv.T, "waves": out}
 
 
 def api_meta(_, inv):
@@ -658,10 +733,36 @@ def api_meta(_, inv):
     return {"inventory_id": inv.inventory_id, "source": inv.source, "name": inv.name, "report": inv.report,
             "seed": inv.seed, "hosts": len(inv.hosts), "patches": len(inv.patches), "total_cost": inv.T,
             "total_risk": inv.total_risk, "total_exploited": inv.total_exploited,
+            "topology_source": inv.topology_source,
             "dependencies": int((inv.patches.requires >= 0).sum()), "model": mm, "dataset": DS.name,
             "downtime_default": cfg["optimize"]["downtime_fraction"] * 100,
             "weights": cfg["network"]["exposure_weight"], "cost_ratio": cfg["model"]["cost_fn"],
             "gamma": cfg["optimize"]["attack_path_gamma"]}
+
+
+def api_sample_sbom(_):
+    """Realistic Trivy JSON container scan sample using real CVEs in the served catalogue."""
+    pool = OPEN_CVES_ALL if OPEN_CVES_ALL is not None else OPEN_CVES
+    targets = ["nginx", "openssl", "curl", "nodejs", "linux_kernel", "redis"]
+    vulns = []
+    for prod in targets:
+        sub = pool[pool["product"] == prod]
+        if sub.empty:
+            continue
+        for r in sub.sort_values("p_exploit", ascending=False).head(4).itertuples():
+            vulns.append({
+                "VulnerabilityID": r.cve_id,
+                "PkgName": prod,
+                "InstalledVersion": "1.0.0",
+                "Severity": "CRITICAL" if r.cvss >= 9 else "HIGH" if r.cvss >= 7 else "MEDIUM",
+                "Title": str(r.description)[:100],
+            })
+    if not vulns:
+        for r in pool.head(8).itertuples():
+            vulns.append({"VulnerabilityID": r.cve_id, "PkgName": r.product, "InstalledVersion": "1.0"})
+    doc = {"SchemaVersion": 2, "ArtifactName": "api-gateway-prod:2026.11",
+           "Results": [{"Target": "api-gateway-prod", "Vulnerabilities": vulns}]}
+    return {"name": "trivy_scan_api_gateway.json", "json": json.dumps(doc, indent=2), "dataset": DS.name}
 
 
 def api_sample_findings(_):
@@ -685,10 +786,11 @@ def api_sample_findings(_):
 
 STUDY_ROUTES = {"/api/cves": api_cves, "/api/threshold": api_threshold, "/api/model": api_model, "/api/impact": api_impact,
                 "/api/data": api_data, "/api/compare": api_compare, "/api/whatif": api_whatif,
-                "/api/sample_findings": api_sample_findings}
+                "/api/sample_findings": api_sample_findings, "/api/sample_sbom": api_sample_sbom}
 INVENTORY_ROUTES = {"/api/meta": api_meta, "/api/plan": api_plan, "/api/strategies": api_strategies,
                     "/api/patch": api_patch, "/api/host": api_host, "/api/cve": api_cve,
-                    "/api/pareto": api_pareto, "/api/sweep": api_sweep, "/api/orders": api_orders, "/api/replay": api_replay}
+                    "/api/pareto": api_pareto, "/api/sweep": api_sweep, "/api/orders": api_orders,
+                    "/api/replay": api_replay, "/api/waves": api_waves}
 JOB_KINDS = {"plan": api_plan, "strategies": api_strategies, "pareto": api_pareto, "replay": api_replay}
 
 
@@ -868,7 +970,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health" and get:
             store.check()
             return {"status": "ok", "storage": "sqlite", "dataset": DS.name, "dataset_label": DS.label,
-                    "scored_cves": len(SCORED), "live": LIVE_INFO, "version_matching": RANGES is not None,
+                    "scored_cves": len(SCORED), "live": LIVE_INFO, "drift": DRIFT_INFO,
+                    "version_matching": RANGES is not None,
                     "refresh": refresh_health(LIVE_INFO) if DS.name == "real" else None,
                     "mode": "team" if self.server.team else "local", "tls": self.server.tls,
                     "solver_workers": POOL.workers}

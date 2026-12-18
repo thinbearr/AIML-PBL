@@ -12,6 +12,7 @@ Optional operational columns per row: effort_hours, downtime_hours, requires (a 
 """
 import csv
 import io
+import json
 import re
 from collections import defaultdict
 
@@ -21,8 +22,9 @@ from versions import KB, extract_version, windows_level
 
 ALIASES = {
     "windows server": "windows_server", "win server": "windows_server", "windows 10": "windows_10", "windows 11": "windows_10",
-    "windows": "windows_10", "win10": "windows_10", "ubuntu": "ubuntu_linux", "debian": "ubuntu_linux", "red hat": "rhel",
+    "windows": "windows_10", "win10": "windows_10", "ubuntu": "ubuntu_linux", "debian": "debian_linux", "red hat": "rhel",
     "redhat": "rhel", "rhel": "rhel", "centos": "rhel", "macos": "macos", "mac os": "macos", "os x": "macos",
+    "linux kernel": "linux_kernel", "kernel": "linux_kernel", "android": "android", "fedora": "fedora",
     "apache http server": "apache_http", "apache httpd": "apache_http", "httpd": "apache_http", "apache": "apache_http",
     "nginx": "nginx", "iis": "iis", "internet information services": "iis", "apache tomcat": "tomcat", "tomcat": "tomcat",
     "exchange": "exchange_server", "exchange server": "exchange_server", "mysql": "mysql", "mariadb": "mysql",
@@ -38,7 +40,9 @@ ALIASES = {
     "acrobat reader": "adobe_reader", "acrobat": "adobe_reader", "microsoft office": "office", "office": "office",
     "sharepoint": "sharepoint", "citrix adc": "citrix_adc", "citrix": "citrix_adc", "netscaler": "citrix_adc",
     "zimbra": "zimbra", "struts": "struts", "apache struts": "struts", "php": "php", "node.js": "nodejs",
-    "nodejs": "nodejs", "node": "nodejs",
+    "nodejs": "nodejs", "node": "nodejs", "redis": "redis", "docker": "docker", "kubernetes": "kubernetes",
+    "k8s": "kubernetes", "tensorflow": "tensorflow", "pytorch": "pytorch", "grafana": "grafana",
+    "openssh": "openssh", "sudo": "sudo", "python": "python", "imagemagick": "imagemagick",
 }
 HEADERS = {"host": ("host", "hostname", "asset", "server", "name", "machine", "node", "asset_name", "dns_name", "ip"),
            "product": ("product", "software", "application", "app", "package", "service", "component"),
@@ -49,7 +53,10 @@ HEADERS = {"host": ("host", "hostname", "asset", "server", "name", "machine", "n
            "cve": ("cve", "cves", "cve_id", "cve_ids", "cve_list", "vulnerability_id", "vuln_id"),
            "effort": ("effort_hours", "effort", "patch_hours", "hours", "work_hours"),
            "downtime": ("downtime_hours", "downtime", "outage_hours", "outage"),
-           "requires": ("requires", "prerequisite", "depends_on", "requires_patch")}
+           "requires": ("requires", "prerequisite", "depends_on", "requires_patch"),
+           "upstream_host": ("upstream_host", "upstream", "parent_host", "gateway"),
+           "service_group": ("service_group", "ha_group", "cluster", "pool"),
+           "mitigation": ("mitigation", "compensating_control", "control", "waf")}
 # Components whose security fixes ship only in the OS update. NVD files their CVEs under the OS CPEs.
 SERVICED_BY_OS = {"iis": {"windows_server", "windows_10"}}
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
@@ -60,15 +67,24 @@ def norm_product(raw, known):
     s = re.sub(r"[^a-z0-9.\-]+", " ", str(raw).lower()).strip()
     nov = re.sub(r"\s+", " ", re.sub(r"(?<![a-z0-9])v?\d+(\.\d+)*[a-z]?(?![a-z0-9])", " ", s)).strip()
     for c in (s, nov):
-        if c.replace(" ", "_") in known:
-            return c.replace(" ", "_")
+        slug = c.replace(" ", "_")
+        if slug in known:
+            return slug
         if c in ALIASES:
-            return ALIASES[c]
+            mapped = ALIASES[c]
+            if mapped in known or mapped != "debian_linux":
+                return mapped
+            return "ubuntu_linux" if "ubuntu_linux" in known else mapped
     best = None
     for k, v in ALIASES.items():
         if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", nov) and (best is None or len(k) > len(best[0])):
             best = (k, v)
-    return best[1] if best else None
+    if best:
+        mapped = best[1]
+        if mapped == "debian_linux" and mapped not in known and "ubuntu_linux" in known:
+            return "ubuntu_linux"
+        return mapped
+    return None
 
 
 def norm_exposure(v):
@@ -102,13 +118,83 @@ def hours(series, label):
     return out
 
 
+def _json_to_rows(data):
+    """Translate CycloneDX, SPDX, Trivy, or Grype JSON exports into tabular inventory rows."""
+    rows = []
+    if isinstance(data, dict) and data.get("bomFormat") == "CycloneDX":
+        host = (data.get("metadata", {}).get("component", {}) or {}).get("name") or "sbom-asset-01"
+        exposure = data.get("metadata", {}).get("exposure") or "internet"
+        crit = data.get("metadata", {}).get("criticality") or "4"
+        comp_by_ref = {}
+        for c in data.get("components", []) or []:
+            ref = c.get("bom-ref") or c.get("purl") or c.get("name") or ""
+            comp_by_ref[ref] = (c.get("name", ""), c.get("version", ""))
+        vulns_by_ref = defaultdict(list)
+        for v in data.get("vulnerabilities", []) or []:
+            cid = str(v.get("id", "")).upper()
+            if not CVE_RE.fullmatch(cid):
+                continue
+            affects = v.get("affects") or []
+            if affects:
+                for a in affects:
+                    vulns_by_ref[a.get("ref", "")].append(cid)
+            else:
+                rows.append({"host": host, "product": "", "version": "", "cve": cid, "exposure": exposure, "criticality": crit})
+        for ref, (name, ver) in comp_by_ref.items():
+            cves = vulns_by_ref.get(ref, [])
+            if cves:
+                rows.append({"host": host, "product": name, "version": ver, "cve": ", ".join(cves), "exposure": exposure, "criticality": crit})
+            elif name:
+                rows.append({"host": host, "product": name, "version": ver, "cve": "", "exposure": exposure, "criticality": crit})
+    elif isinstance(data, dict) and ("spdxVersion" in data or "packages" in data):
+        host = data.get("name") or "spdx-asset-01"
+        for pkg in data.get("packages", []) or []:
+            name = pkg.get("name", "")
+            ver = pkg.get("versionInfo", "")
+            if name:
+                rows.append({"host": host, "product": name, "version": ver, "cve": "", "exposure": "internal", "criticality": "3"})
+    elif isinstance(data, dict) and "Results" in data:
+        base_host = data.get("ArtifactName") or "trivy-target"
+        for res in data.get("Results", []) or []:
+            host = res.get("Target") or base_host
+            for v in res.get("Vulnerabilities", []) or []:
+                cid = str(v.get("VulnerabilityID", "")).upper()
+                if CVE_RE.fullmatch(cid):
+                    rows.append({"host": host, "product": v.get("PkgName", ""), "version": v.get("InstalledVersion", ""),
+                                 "cve": cid, "exposure": "internet", "criticality": "4"})
+    elif isinstance(data, dict) and "matches" in data:
+        raw_target = (data.get("source") or {}).get("target")
+        if isinstance(raw_target, dict):
+            host = str(raw_target.get("userInput") or raw_target.get("image") or "grype-target")
+        else:
+            host = str(raw_target or "grype-target")
+        for m in data.get("matches", []) or []:
+            cid = str((m.get("vulnerability") or {}).get("id", "")).upper()
+            art = m.get("artifact") or {}
+            if CVE_RE.fullmatch(cid):
+                rows.append({"host": host, "product": art.get("name", ""), "version": art.get("version", ""),
+                             "cve": cid, "exposure": "internet", "criticality": "4"})
+    else:
+        raise ValueError("Unsupported JSON format. Supported: CycloneDX SBOM, SPDX, Trivy JSON, Grype JSON.")
+    if not rows:
+        raise ValueError("No components or CVE findings found in the uploaded JSON.")
+    return pd.DataFrame(rows, dtype=str).fillna("")
+
+
 def read_table(text):
     if not text.strip():
         raise ValueError("The file is empty.")
-    try:
-        df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False, sep=None, engine="python")
-    except (csv.Error, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-        raise ValueError("Could not read the inventory. Check the CSV headers and quoting.") from exc
+    stripped = text.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            df = _json_to_rows(json.loads(stripped))
+        except json.JSONDecodeError as exc:
+            raise ValueError("Could not parse JSON upload.") from exc
+    else:
+        try:
+            df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False, sep=None, engine="python")
+        except (csv.Error, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            raise ValueError("Could not read the inventory. Check the CSV headers and quoting.") from exc
     df.columns = [re.sub(r"[\s\-]+", "_", str(c).strip().lower()) for c in df.columns]
     if not df.columns.is_unique:
         raise ValueError("Give each inventory column a distinct name.")
@@ -134,7 +220,9 @@ def parse(text, scored, open_cves, ranges, known):
     df, cols = read_table(text)
     col = lambda key, default="": df[cols[key]].str.strip() if key in cols else pd.Series(default, index=df.index)
     t = pd.DataFrame({"host": col("host"), "raw": col("product"), "version": col("version"), "cve": col("cve"),
-                      "requires_raw": col("requires"), "os_level": col("os_level")})
+                      "requires_raw": col("requires"), "os_level": col("os_level"),
+                      "upstream_host": col("upstream_host"), "service_group": col("service_group"),
+                      "mitigation": col("mitigation", "none")})
     t["exposure"] = col("exposure").map(norm_exposure) if "exposure" in cols else "internal"
     t["criticality"] = col("criticality").map(norm_crit) if "criticality" in cols else 3
     t["effort"] = hours(col("effort"), "effort_hours")
@@ -208,7 +296,8 @@ def parse(text, scored, open_cves, ranges, known):
         exposure=("exposure", "first"), criticality=("criticality", "first"),
         cve_ids=("cve_ids", lambda s: frozenset().union(*s)), kind=("kind", lambda s: ",".join(sorted(set(s)))),
         version=("version", first_value), effort=("effort", first_value), downtime=("downtime", first_value),
-        requires_raw=("requires_raw", first_value)).reset_index()
+        requires_raw=("requires_raw", first_value), upstream_host=("upstream_host", "first"),
+        service_group=("service_group", "first"), mitigation=("mitigation", "first")).reset_index()
     items["effort"] = pd.to_numeric(items["effort"])
     items["downtime"] = pd.to_numeric(items["downtime"])
     ptype = scored.drop_duplicates("product").set_index("product")["ptype"].to_dict()

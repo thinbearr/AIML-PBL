@@ -6,21 +6,23 @@ PAGES.upload.render = async v => {
     explain: { what: "A file upload that turns an asset list or scanner findings into the same structures the simulator creates: hosts with exposure and criticality, candidate patches with benefit and cost, and dependencies.",
       why: "This is the real-implementation moment: everything downstream — planner, optimizers, network view, Pareto lab — now runs on <i>your</i> data, not a generated network.",
       say: "Upload the sample inventory, then the sample scanner export. Point out the log: versions are checked against NVD ranges, scanner CVEs are taken as-is, and anything unknown is reported instead of silently dropped." } }) +
-    `<div class="grid g21"><div><div class="card"><div class="drop" id="drop" role="button" tabindex="0"><b>⇪ Drop an inventory or scanner CSV here, or click to browse</b><span>CSV · 8 MB request limit · saved on the server for this workspace</span><input type="file" id="file" accept=".csv,text/csv,.txt" hidden></div>
+    `<div class="grid g21"><div><div class="card"><div class="drop" id="drop" role="button" tabindex="0"><b>⇪ Drop an inventory CSV or SBOM / scanner JSON here, or click to browse</b><span>CSV, Trivy JSON, CycloneDX / SPDX SBOM, or Grype JSON · 8 MB request limit · saved for this workspace</span><input type="file" id="file" accept=".csv,text/csv,.txt,.json,application/json" hidden></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-        <button class="btn" id="usesample">Use sample inventory</button><button class="btn" id="usefindings">Use sample scanner export</button>
-        <a class="btn ghost" href="/sample_inventory.csv" download="sample_inventory.csv">↓ Inventory CSV</a><button class="btn ghost" id="dlfindings">↓ Scanner CSV</button>
+        <button class="btn" id="usesample">Use sample inventory</button><button class="btn" id="usefindings">Use sample scanner export</button><button class="btn" id="usesbom">Use sample SBOM (Trivy)</button>
+        <a class="btn ghost" href="/sample_inventory.csv" download="sample_inventory.csv">↓ Inventory CSV</a><button class="btn ghost" id="dlfindings">↓ Scanner CSV</button><button class="btn ghost" id="dlsbom">↓ SBOM JSON</button>
         <button class="btn ghost" id="reset">Reset to simulated network</button></div></div>
       <div class="card mt"><h3>Lab notebook</h3><p class="sub">What the server does with your file, step by step.</p><div class="term" id="term"><div class="entry">Awaiting inventory file</div></div></div></div>
-    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Accepted columns</h3><p class="sub">Header names are flexible. Use <b>host</b> plus <b>software</b> or <b>cve</b>; the rest are optional.</p><div class="tw" style="max-height:none"><table><tbody>
+    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Accepted inputs &amp; columns</h3><p class="sub">Upload CSV (with flexible headers) or <b>Trivy / CycloneDX / SPDX / Grype JSON</b>. Use <b>host</b> plus <b>software</b> or <b>cve</b>; the rest are optional.</p><div class="tw" style="max-height:none"><table><tbody>
       <tr><td class="mono">host</td><td>hostname, asset, server, ip …</td></tr>
-      <tr><td class="mono">software</td><td>product, application, package … (e.g. "Apache HTTP Server 2.4.51")</td></tr>
+      <tr><td class="mono">software</td><td>product, application, package … (e.g. "Apache HTTP Server 2.4.51", "linux_kernel", "redis")</td></tr>
       <tr><td class="mono">version</td><td>installed version, or inside the software name <span class="mut">(optional)</span></td></tr>
       <tr><td class="mono">cve</td><td>scanner findings, one or several ids per cell <span class="mut">(optional)</span></td></tr>
       <tr><td class="mono">exposure</td><td>internet / dmz / internal <span class="mut">(optional)</span></td></tr>
       <tr><td class="mono">criticality</td><td>1–5 or low / medium / high / critical <span class="mut">(optional)</span></td></tr>
       <tr><td class="mono">effort_hours · downtime_hours</td><td>measured patch effort <span class="mut">(optional; else estimated by software type)</span></td></tr>
-      <tr><td class="mono">requires</td><td>a product on the same host to patch first, or <span class="mono">os</span> <span class="mut">(optional)</span></td></tr></tbody></table></div></div>
+      <tr><td class="mono">requires</td><td>a product on the same host to patch first, or <span class="mono">os</span> <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">upstream_host</td><td>real attack-graph upstream gateway host <span class="mut">(optional)</span></td></tr>
+      <tr><td class="mono">service_group · mitigation</td><td>HA cluster pool; compensating controls (<span class="mono">waf</span>, <span class="mono">segmented</span>, <span class="mono">mfa</span>) <span class="mut">(optional)</span></td></tr></tbody></table></div></div>
       <div class="card"><h3>How CVEs are attached</h3><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0">
         <li><b>Scanner findings</b> — the listed CVE ids, grouped into one patch per host and product.</li>
         <li><b>Software with a version</b> — ${real ? "CVEs whose NVD version range contains that version." : "<span class='mut'>needs the real study; the synthetic data has no version ranges.</span>"}</li>
@@ -56,7 +58,8 @@ PAGES.upload.render = async v => {
     }
     if (m.shared_cves) lines.push(["ok", `✓ ${m.shared_cves} CVEs shared by two products on one host, counted once`]);
     lines.push(["ok", `✓ ${nf(rp.cves)} distinct CVEs · ${nf(rp.instances)} host–CVE instances, each scored by the ${real ? "planner model with EPSS" : "calibrated model"}`],
-      ["ok", `✓ built ${rp.patches} candidate patches · ${nf(rp.total_cost)} h total effort · measured effort on ${op.effort_given || 0} of ${op.items || rp.patches}`]);
+      ["ok", `✓ built ${rp.patches} candidate patches · ${nf(rp.total_cost)} h total effort · measured effort on ${op.effort_given || 0} of ${op.items || rp.patches}`],
+      ["ok", `✓ attack-path topology: ${rp.topology_source === "given" ? "uploaded upstream_host graph" : "illustrative tiered simulator"}`]);
     if ((rp.dropped_requirements || []).length) lines.push(["warn", `✗ ignored ${rp.dropped_requirements.length} prerequisites that name no patch on the same host`]);
     lines.push(["ok", "✓ planner, network view and optimizers now use this inventory"]);
     await log(lines);
@@ -82,6 +85,7 @@ PAGES.upload.render = async v => {
     } catch (e) { await log([["cmd", `Upload ${name}`], ["err", `✗ ${e.message}`], ["warn", "Note · the file needs a host column plus a software or cve column"]]); }
   };
   const findings = () => api("/api/sample_findings");
+  const sbomSample = () => api("/api/sample_sbom");
   const pick = async f => { if (f) send(await f.text(), f.name); };
   const drop = $("#drop"), file = $("#file");
   drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") {e.preventDefault(); file.click();} };
@@ -91,9 +95,15 @@ PAGES.upload.render = async v => {
   drop.addEventListener("drop", e => pick(e.dataTransfer.files[0]));
   $("#usesample").onclick = async () => send(await (await fetch("/sample_inventory.csv")).text(), "sample_inventory.csv");
   $("#usefindings").onclick = async () => { try { const f = await findings(); send(f.csv, f.name); } catch (e) { toast(e.message); } };
+  $("#usesbom").onclick = async () => { try { const f = await sbomSample(); send(f.json, f.name); } catch (e) { toast(e.message); } };
   $("#dlfindings").onclick = async () => {
     try { const f = await findings(), a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([f.csv], { type: "text/csv" })); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast(e.message); }
+  };
+  $("#dlsbom").onclick = async () => {
+    try { const f = await sbomSample(), a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([f.json], { type: "application/json" })); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     } catch (e) { toast(e.message); }
   };
   $("#reset").onclick = async () => {
