@@ -16,7 +16,7 @@ def write_status(state, **fields):
     now = datetime.now(timezone.utc).isoformat()
     old.update(state=state, updated_at=now, **fields)
     if state == "success":
-        old.update(last_success=now, error=None)
+        old.update(last_success=now, error=None, detail=None)
     STATUS.parent.mkdir(parents=True, exist_ok=True)
     temp = STATUS.with_suffix(".tmp")
     temp.write_text(json.dumps(old, indent=2), encoding="utf-8")

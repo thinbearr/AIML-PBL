@@ -133,7 +133,7 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            write_status("failed", error=type(exc).__name__)
+            write_status("failed", error=type(exc).__name__, detail=str(exc)[:500])
             raise
         else:
             write_status("success")

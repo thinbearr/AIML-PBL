@@ -652,8 +652,15 @@ are distinct. Stored training scores are explicitly distinguished from full fitt
   pythonw when available. It was installed and verified Ready on this checkout. Add `-Remove` to uninstall.
 - `python serve.py 8000 --dataset real --no-browser` supervises the server and reloads it after an atomic live-catalogue
   update. `start.bat` uses this supervisor. A reconnect may be needed for an in-flight request at restart.
-- `data/local/refresh_status.json` records running/success/failure. `/api/health` and the website show stale (>48 hours)
-  and failed-refresh indicators. They are local/dashboard alerts; no email delivery is configured.
+- `data/local/refresh_status.json` records running/success/failure and, on failure, the error message (`detail`).
+  `/api/health` and the website show stale (>48 hours) and failed-refresh indicators. They are local/dashboard alerts;
+  no email delivery is configured.
+- The scheduled refresh had not succeeded since 22 November 2026. On 18 December every NVD request failed with
+  `CERTIFICATE_VERIFY_FAILED: certificate has expired`: NVD now serves a newer Let's Encrypt chain, and the Windows
+  certificate store still held an expired ISRG Root X2 certificate (cross-signed by ISRG Root X1, expired 2025-09-15),
+  which OpenSSL preferred over the valid chain.
+  `ingest_real.tls_context()` now leaves expired certificates out of the Windows store it trusts; certificate errors
+  fail at once instead of retrying.
 - `python manage.py verify-backup data/local/backups` backs up the live SQLite database, restores to an isolated
   temporary file, checks integrity/foreign keys and compares all table contents. The rehearsal passed without
   overwriting production. Existing backup/restore instructions below still apply.

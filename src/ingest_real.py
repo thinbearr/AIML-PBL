@@ -7,10 +7,12 @@ Sources (official):
   KEV   https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
   EPSS  https://epss.cyentia.com/epss_scores-YYYY-MM-DD.csv.gz   (FIRST)
 """
+import functools
 import gzip
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -50,11 +52,31 @@ def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
+@functools.cache
+def tls_context():
+    """Default certificate check, without expired certificates from the Windows store.
+
+    Windows can keep expired CA certificates, e.g. the ISRG Root X2 cross-signed by ISRG Root X1 that expired on
+    2025-09-15. OpenSSL prefers that stored copy to the valid chain NVD sends and then rejects it as expired, which
+    stopped every NVD download (seen December 2026). Other platforms use the default context unchanged.
+    """
+    ctx = ssl.create_default_context()
+    if os.name != "nt":
+        return ctx
+    ders, infos = ctx.get_ca_certs(binary_form=True), ctx.get_ca_certs()   # same certificates, same order
+    if len(ders) != len(infos):
+        return ctx
+    now = time.time()
+    live = [der for der, info in zip(ders, infos) if ssl.cert_time_to_seconds(info["notAfter"]) > now]
+    return ssl.create_default_context(cadata=b"".join(live)) if live else ctx
+
+
 def fetch(url, headers=None, tries=6, timeout=120):
     h = dict(UA, **(headers or {}))
     for k in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout,
+                                        context=tls_context()) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code in (429, 503) or (e.code == 403 and "nist.gov/" in url):          # rate limited / busy: back off
@@ -69,6 +91,8 @@ def fetch(url, headers=None, tries=6, timeout=120):
             log(f"  network error {e!r}, retry {k + 1}")
             if getattr(e, "reason", None) and getattr(e.reason, "winerror", None) == 10013:
                 raise
+            if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+                raise   # a certificate problem will not fix itself on retry
             time.sleep(10 * (k + 1))
     raise RuntimeError(f"giving up on {url}")
 

@@ -1,5 +1,7 @@
+import ssl
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -10,12 +12,19 @@ from sklearn.linear_model import LogisticRegression
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from build_real import add_epss, label_outcomes
 from common import load_config
+from ingest_real import tls_context
 from model import PlannerModel, stack_features
 from refresh import score_batch
 from publication import receipt_features, predictors
 
 
 class RefreshTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "reads the Windows certificate store")
+    def test_download_trust_store_drops_expired_certificates(self):
+        cas = tls_context().get_ca_certs()
+        self.assertTrue(cas)
+        self.assertTrue(all(ssl.cert_time_to_seconds(c["notAfter"]) > time.time() for c in cas))
+
     def test_observability_boundaries(self):
         df = pd.DataFrame({"cve_id": list("abcd"), "published": pd.to_datetime(
             ["2020-11-02", "2020-11-03", "2025-05-01", "2025-05-02"])})
