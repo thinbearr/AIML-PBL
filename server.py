@@ -261,6 +261,11 @@ def opt_flags(q):
 
 def solve(inv, strategy, pct, dt_frac, deps, ext, flags=(False, 0.0, False, False)):
     key = (strategy, pct, dt_frac, deps, ext, flags)
+    return cached(inv, key, lambda: solve_uncached(inv, *key))
+
+
+def cached(inv, key, compute):
+    """One computation per key and inventory; concurrent requests for the same key wait for the first."""
     with inv.solver_lock:
         fut = inv.cache.get(key)
         owner = fut is None
@@ -271,7 +276,7 @@ def solve(inv, strategy, pct, dt_frac, deps, ext, flags=(False, 0.0, False, Fals
         inv.cache.move_to_end(key)
     if owner:
         try:
-            fut.set_result(solve_uncached(inv, *key))
+            fut.set_result(compute())
         except BaseException as exc:
             with inv.solver_lock:
                 if inv.cache.get(key) is fut:
@@ -370,7 +375,24 @@ def api_plan(q, inv):
     return {**summarize(inv, x, strategy, rt, flags), "inventory_id": inv.inventory_id, "pct": pct,
             "budget": pct / 100 * inv.T, "total_cost": inv.T, "total_exploited": inv.total_exploited,
             "topology_source": inv.topology_source, "batch_dt": flags[0], "robust_sigma": flags[1],
-            "ha_groups": flags[2], "obj3": flags[3], "plan": rows, "hosts": hosts}
+            "ha_groups": flags[2], "obj3": flags[3], "plan": rows, "hosts": hosts,
+            "tradeoffs": plan_tradeoffs(inv, strategy, pct, dt, deps, ext, flags, x)}
+
+
+def plan_tradeoffs(inv, strategy, pct, dt_frac, deps, ext, flags, chosen):
+    """With 3 objectives on, the other in-budget NSGA-II plans that give up risk for less downtime."""
+    if not flags[3] or strategy != "ml_nsga2":
+        return []
+    oc = cfg["optimize"]
+    plans = cached(inv, ("tradeoffs", pct, dt_frac, deps, ext, flags), lambda: POOL.run(
+        planner_worker.tradeoffs, inv.arrays(deps), pct / 100 * inv.T, dt_frac * inv.D, inv.ext if ext else None,
+        cfg["seed"], oc["nsga_pop"], oc["nsga_gens"], *flags[:3]))
+    keys = ("n_selected", "cost_used", "downtime_used", "risk_removed_pct", "ext_removed_pct")
+    rows = []
+    for x in plans:
+        s = summarize(inv, x, strategy, 0.0, flags)
+        rows.append({**{k: s[k] for k in keys}, "shown": bool((x == chosen).all())})
+    return rows
 
 
 def api_strategies(q, inv):

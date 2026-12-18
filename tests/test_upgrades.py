@@ -4,7 +4,7 @@
 - CycloneDX / Trivy / Grype / SPDX SBOM ingestion & broad product matching
 - Explicit upstream_host topology, service_group HA limits, mitigation weights
 - Multi-hop attack-path propagation, host batch downtime, robust sigma budget,
-  3-objective NSGA-II, and Wave 1/2/3 rollout scheduling
+  3-objective NSGA-II (and its risk/downtime trade-offs), and Wave 1/2/3 rollout scheduling
 - HTTP contract for /api/health, /api/model, /api/sample_sbom, /api/upload, /api/plan, /api/waves
 """
 import json
@@ -351,6 +351,18 @@ class ServerUpgradeHTTPTest(unittest.TestCase):
         self.assertTrue(plan["ha_groups"])
         self.assertTrue(plan["obj3"])
         self.assertAlmostEqual(plan["robust_sigma"], 0.1)
+        # 3-objective mode returns the in-budget risk/downtime trade-offs; the plan shown is the most-risk one
+        offs = plan["tradeoffs"]
+        self.assertGreaterEqual(len(offs), 1)
+        self.assertEqual([o["shown"] for o in offs].count(True), 1)
+        self.assertTrue(offs[0]["shown"])
+        self.assertAlmostEqual(offs[0]["ext_removed_pct"], plan["ext_removed_pct"])
+        self.assertAlmostEqual(offs[0]["downtime_used"], plan["downtime_used"])
+        for a, b in zip(offs, offs[1:]):  # less attack-path risk removed must buy strictly less downtime
+            self.assertGreaterEqual(a["ext_removed_pct"], b["ext_removed_pct"])
+            self.assertGreater(a["downtime_used"], b["downtime_used"])
+        self.assertTrue(all(o["cost_used"] <= plan["budget"] + 1e-6 for o in offs))
+        self.assertEqual(self._request(client, f"/api/plan?strategy=ml_ilp&pct=35&obj3=1&inventory_id={rev}")["tradeoffs"], [])
 
         waves_res = self._request(client, f"/api/waves?ext=1&batch_dt=1&ha_groups=1&inventory_id={rev}")
         self.assertEqual(len(waves_res["waves"]), 3)

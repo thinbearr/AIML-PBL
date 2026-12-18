@@ -48,7 +48,7 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Model bundles: `data/processed/real/model.joblib` (frozen 2024 benchmark: featurizer, all models, planner model, calibrator, EPSS stacker) and `data/processed/real/receipt_model.joblib` (Day-0 receipt-aware bundle trained strictly `<=2024`). `src/drift.py` runs in `src/refresh.py`: `drift_report` (vs enriched training data) routes receipts to the receipt model; `receipt_drift_report` (vs the bundle's 2024 `receipt_reference_profile`) monitors real change. Both are stored on `live_cves.parquet` with `model_route`.
 - Metrics and backtest: `results/real/` (real), `results/` (synthetic). Config and assumptions: `config.yaml`.
 - Upload matching: `src/inventory_import.py` (CSV plus CycloneDX, SPDX, Trivy, and Grype JSON SBOMs; `24,335` NVD product matching; `upstream_host`, `service_group`, `mitigation`), `src/versions.py`. Accounts/roles/backups: `src/inventory_store.py`,
-  `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py` (multi-hop `ext`, `batch_dt`, `robust_sigma`, `ha_groups`, `obj3`, `/api/waves`).
+  `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py` (multi-hop `ext`, `batch_dt`, `robust_sigma`, `ha_groups`, `obj3` with its risk/downtime `tradeoffs`, `/api/waves`).
 - Page code: `web/pages.js`, `web/pages2.js`, `web/upload.js`; pages read `REAL()` (from `web/app.js`) to follow the
   served dataset.
 
