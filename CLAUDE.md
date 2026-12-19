@@ -53,7 +53,12 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
   `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py` (multi-hop `ext`, `batch_dt`, `robust_sigma`, `ha_groups`, `obj3` with its risk/downtime `tradeoffs`, `/api/waves`).
 - Page code: `web/pages.js`, `web/pages2.js`, `web/upload.js`, `web/status.js` (`#/status`); pages read `REAL()` (from `web/app.js`) to follow the
   served dataset. Stat tiles use `fig()`/`figs()` in `web/app.js` with kinds styled in `web/design.css`; colour tokens for both themes, strategy colours and the header live in `web/shell.css` (loaded last).
-- Overview (`#/intro`): `web/story.js` (sections, results, live budget slider), `web/story-model.js` (pinned model architecture, real study only), `web/story-hero.js` (three.js ranking scene), `web/story.css` (scoped under `.story`). `web/atlas.js` draws the exposure relief.
+- Overview (`#/intro`): `web/story.js` (sections, results, live budget slider), `web/story-model.js` (responsive nine-step
+  trace of a selected patch’s top CVE, real study only), `web/story-hero.js` (Canvas 2D ranking diagram), `web/story.css`
+  (scoped under `.story`). `web/atlas.js` draws the exposure relief.
+- Planner settings are URL-backed in `web/app.js` and `web/pages2.js`. `web/planner-tools.js` supplies the printable
+  list, glossary and transitions. `web/breach.js` controls the illustrative replay and loads `web/attack3d.js`/three.js
+  on demand. Self-hosted WOFF2 fonts and OFL licenses live in `web/vendor/fonts/`.
 
 ## Open decisions (ask the team before acting)
 - `python src/validation.py --stress` reports the post-hoc missing-enrichment experiment. Both rules select

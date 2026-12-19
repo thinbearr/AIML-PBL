@@ -576,12 +576,14 @@ local and team mode, HTTPS with a generated certificate, importer and version un
    deployment needs a shared database and job queue instead of one SQLite file.
 
 ## The demo site (tabs in the menu)
-1. **The problem** – why CVSS-first fails, headline backtest result
+1. **Overview** – scroll-driven ranking diagram, nine-step model walkthrough following a CVE in a selected patch, and headline backtest results
 2. **Risk model** – every model vs CVSS and EPSS, the model-selection table (rolling validation), the CySecBERT encoder
    and artifact sizes, calibration, live FN:FP cost slider
-3. **Network & risk** – tiered network graph, risk/cost formulas, host drill-down
+3. **Network & risk** – tiered host atlas, on-demand 3D towers, connected patch/host drill-down and an illustrative
+   before/after breach replay with play, pause, scrub and skip
 4. **Patch planner** – live budget / strategy / downtime / dependency controls, patch table, per-patch reasoning,
-   hindsight reveal (per exposure and per host–CVE instance), CSV export
+   hindsight reveal (per exposure and per host–CVE instance), animated re-planning, shareable URL settings,
+   print-ready full patch list, CSV export and remediation JSON
 5. **Optimizer lab** – live NSGA-II with progressive Pareto front, gap to ILP, attack-path objective
 6. **Backtest evidence** – 7 strategies × 3 budgets × 20 networks, per-fix / per-instance toggle, success criteria and
    an honest reading computed from the results
@@ -601,6 +603,14 @@ Headline numbers are drawn as figures (`fig()` in `web/app.js`, styles in `web/d
 coloured icon and label; says whether higher or lower is better; and shows signed differences against the
 fair baseline (for example EPSS + ILP) with a meter and reference ticks where a scale exists. Strategy colours are one
 validated palette (light and dark) shared by every chart.
+
+The planner stores the budget, strategy, downtime and toggles in the URL fragment. Reload, Back and Forward restore
+the settings. Print plan prints the complete current patch list with settings, totals and generation date. The More
+menu includes a keyboard-accessible glossary. IBM Plex Sans, IBM Plex Mono and Source Serif 4 are self-hosted
+Latin WOFF2 subsets (OFL licenses in `web/vendor/fonts/`). The ranking diagram uses Canvas 2D. Three.js is loaded
+when 3D towers are requested, and the atlas remains available without WebGL. Reduced motion leaves the data,
+navigation and controls available. The synthetic Model impact section shows available aggregate ranking, calibration
+and backtest metrics when the per-CVE test prediction export is absent.
 
 ## Code map
 | Stage | File |
