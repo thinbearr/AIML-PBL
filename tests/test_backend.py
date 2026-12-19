@@ -144,6 +144,15 @@ class BackendTest(unittest.TestCase):
         self.request(client, "/api/upload", ["invalid"], 400)
         self.request(client, "/api/inventory", {"hosts": -1}, 400)
 
+    def test_patch_detail_with_dependency(self):
+        client = browser()
+        plan = self.request(client, "/api/plan?strategy=ml_ilp&pct=100")["plan"]
+        products = {p["patch_id"]: p["product"] for p in plan}
+        dependent = [p for p in plan if p["requires"] >= 0 and p["requires"] in products]
+        self.assertTrue(dependent, "the simulated inventory should contain patches with prerequisites")
+        detail = self.request(client, f"/api/patch?id={dependent[0]['patch_id']}")
+        self.assertEqual(detail["requires"], {"patch_id": dependent[0]["requires"], "product": products[dependent[0]["requires"]]})
+
     def test_zero_downtime_and_empty_selection(self):
         client = browser()
         self.request(client, "/api/upload", {"csv": "host,software\na,Chrome\nb,Firefox"})

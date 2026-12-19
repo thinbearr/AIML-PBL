@@ -471,7 +471,7 @@ def api_patch(q, inv):
     req = None
     if r.requires >= 0:
         rr = inv.patches[inv.patches.patch_id == r.requires].iloc[0]
-        req = {"patch_id": int(rr.patch_id), "product": rr.product}
+        req = {"patch_id": int(rr.patch_id), "product": rr["product"]}   # rr.product is Series.product(), not the column
     top = meta.loc[cves[0]["cve_id"]]
     nc = cfg["network"]
     return {"patch": {k: (v.item() if hasattr(v, "item") else v) for k, v in r.to_dict().items()},
