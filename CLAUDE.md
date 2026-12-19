@@ -51,8 +51,8 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Metrics and backtest: `results/real/` (real), `results/` (synthetic). Config and assumptions: `config.yaml`.
 - Upload matching: `src/inventory_import.py` (CSV plus CycloneDX, SPDX, Trivy, and Grype JSON SBOMs; `24,335` NVD product matching; `upstream_host`, `service_group`, `mitigation`), `src/versions.py`. Accounts/roles/backups: `src/inventory_store.py`,
   `manage.py`. Solver workers and async jobs: `src/jobs.py`, `src/planner_worker.py` (multi-hop `ext`, `batch_dt`, `robust_sigma`, `ha_groups`, `obj3` with its risk/downtime `tradeoffs`, `/api/waves`).
-- Page code: `web/pages.js`, `web/pages2.js`, `web/upload.js`; pages read `REAL()` (from `web/app.js`) to follow the
-  served dataset.
+- Page code: `web/pages.js`, `web/pages2.js`, `web/upload.js`, `web/status.js` (`#/status`); pages read `REAL()` (from `web/app.js`) to follow the
+  served dataset. Stat tiles use `fig()`/`figs()` in `web/app.js` with kinds and strategy colours defined in `web/design.css` (loaded last).
 
 ## Open decisions (ask the team before acting)
 - `python src/validation.py --stress` reports the post-hoc missing-enrichment experiment. Both rules select

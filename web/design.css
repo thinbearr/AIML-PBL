@@ -1,0 +1,129 @@
+/* design.css: the figure system, entity colours and status colours. Loaded last, so it refines the older sheets.
+   Every chart colour below was checked with the dataviz validator (lightness band, chroma, colour-blind and
+   normal-vision separation, contrast) on the paper surface #fbf9f2 and the darkroom surface #202822. */
+:root{
+  /* One colour per strategy / scorer, the same everywhere on the site. Order in charts:
+     CVSS, EPSS-sorted, EPSS + ILP, ML + Greedy, ML + ILP, ML + NSGA-II. Random is the neutral grey. */
+  --s-random:#8b9184; --s-cvss:#d0632a; --s-epss-sorted:#0b7fb0; --s-epss:#c23a6a;
+  --s-greedy:#a87800; --s-ilp:#00916a; --s-nsga:#7448d0;
+  /* Status: only for "better / worse / warning", always with an arrow or icon and words beside it. */
+  --st-good:#1d7a3e; --st-bad:#b03a26; --st-warn:#94600a;
+  /* What kind of number a figure is. Text in these colours clears 4.5:1 on the paper surface. */
+  --k-model:#0f6e5c; --k-plan:#2a5fb0; --k-hind:#b03a26; --k-cost:#8a5a12; --k-watch:#6d4fa0;
+  --k-count:#5b6157; --k-ref:#5b6157; --k-input:#8a5a12;
+  --fig-face:"Public Sans",Arial,"Segoe UI",sans-serif;
+}
+:root[data-theme=dark]{
+  --s-random:#8c968a; --s-cvss:#e0773d; --s-epss-sorted:#2fa6d4; --s-epss:#e06690;
+  --s-greedy:#bd9214; --s-ilp:#25a882; --s-nsga:#9c86ec;
+  --st-good:#6fd08f; --st-bad:#ff8f78; --st-warn:#f0bd55;
+  --k-model:#6fd3bb; --k-plan:#8fb8f5; --k-hind:#ff8f78; --k-cost:#e2b26a; --k-watch:#c4abef;
+  --k-count:#b1baaa; --k-ref:#b1baaa; --k-input:#e2b26a;
+}
+
+/* ---------------------------------------------------------------- figures (stat tiles) */
+.figs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));align-items:stretch}
+.figs.tight{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+.fig{--k:var(--k-count);position:relative;display:block;min-width:0;background:var(--surface);border:1px solid var(--line);
+  border-top:3px solid var(--k);padding:14px 16px 15px;color:var(--ink);text-decoration:none}
+.fig>summary{list-style:none;display:block;cursor:pointer}
+.fig>summary::-webkit-details-marker{display:none}
+.fig-in{display:flex;flex-direction:column;gap:5px;min-width:0}
+.fig-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 12px/1.3 var(--sans);color:var(--k)}
+.fig-kind{display:inline-flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fig-kind svg{flex:none}
+.fig-dir{font:500 12px/1.2 var(--sans);color:var(--mut);margin-top:-2px}
+.fig-info{flex:none;width:18px;height:18px;border:1px solid var(--line2);border-radius:50%;display:inline-grid;place-items:center;
+  font:600 11px/1 var(--sans);color:var(--mut)}
+.fig[open] .fig-info{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.fig-label{font:600 15px/1.3 var(--sans);color:var(--ink);margin-top:2px}
+.fig-value{display:flex;align-items:baseline;gap:4px;flex-wrap:nowrap;white-space:nowrap;margin:2px 0 1px;
+  font:700 clamp(30px,2.5vw,40px)/1.04 var(--fig-face);letter-spacing:-.03em;color:var(--ink);
+  font-variant-numeric:lining-nums proportional-nums}
+.fig-value .u{font-size:.5em;font-weight:600;letter-spacing:0;color:var(--mut)}
+.fig-value .of{font-size:.4em;font-weight:500;letter-spacing:0;color:var(--mut)}
+.fig.hero{border-top-width:5px}
+.fig.hero .fig-value{font-size:clamp(38px,3.3vw,54px)}
+.fig.muted .fig-value{color:var(--mut);font-size:clamp(22px,1.8vw,28px);letter-spacing:-.01em;align-items:center;gap:7px}
+.fig-delta{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px;font:600 13.5px/1.35 var(--sans);color:var(--st,var(--mut))}
+.fig-delta .ar{font-size:11px}
+.fig-delta .vs{color:var(--mut);font-weight:500}
+.fig-delta.good{--st:var(--st-good)} .fig-delta.bad{--st:var(--st-bad)} .fig-delta.flat,.fig-delta.neutral{--st:var(--ink2)}
+.fig-meter{position:relative;height:8px;margin:6px 0 3px;border-radius:99px;background:color-mix(in srgb,var(--k) 15%,var(--bg2))}
+.fig-meter>i{position:absolute;inset:0 auto 0 0;border-radius:99px;background:var(--k);max-width:100%}
+.fig-meter>b{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
+.fig-meter>b.alarm{background:var(--st-bad)}
+.fig-scale{display:flex;justify-content:space-between;align-items:center;gap:4px 10px;flex-wrap:wrap;font:500 11.5px/1.25 var(--sans);color:var(--mut)}
+.fig-scale span:last-child{text-align:right}
+.fig-scale .tk{color:var(--ink2)}
+.fig-scale .tk i{display:inline-block;width:2px;height:10px;margin-right:4px;vertical-align:-1px;background:var(--ink)}
+.fig-scale .tk.alarm i{background:var(--st-bad)}
+.fig-sub{font:13.5px/1.42 var(--sans);color:var(--mut);margin:0}
+.fig-sub b{color:var(--ink2)}
+.fig .metric-note{margin:10px 0 0;padding-top:10px;border-top:1px dashed var(--line);font:14px/1.45 var(--sans);color:var(--ink2)}
+.fig.k-model{--k:var(--k-model)} .fig.k-plan{--k:var(--k-plan)} .fig.k-hind{--k:var(--k-hind)} .fig.k-cost{--k:var(--k-cost)}
+.fig.k-watch{--k:var(--k-watch)} .fig.k-count{--k:var(--k-count)} .fig.k-ref{--k:var(--k-ref);border-top-style:dashed} .fig.k-input{--k:var(--k-input);border-top-style:dotted}
+a.fig:hover .fig-label,summary:hover .fig-label{text-decoration:underline;text-underline-offset:3px}
+.fig.flat{background:var(--bg2)}
+@media (prefers-reduced-motion:no-preference){
+  .fig{transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s}
+  a.fig:hover,.fig>summary:hover{transform:none}
+  a.fig:hover,.fig:hover{box-shadow:0 1px 0 var(--line),0 8px 20px -14px #18291c55}
+  .fig-meter>i{animation:fig-fill .9s cubic-bezier(.2,.8,.2,1) both}
+}
+@keyframes fig-fill{from{width:0}}
+/* The legacy KPI and stat blocks that may still render somewhere use the same number face. */
+.kpi .v,.stat .v{font-family:var(--fig-face);font-weight:700;letter-spacing:-.03em}
+
+/* A band of figures that leads a section (replaces the old scoreboard). */
+.figband{margin:0 0 24px}
+.figband .figs{gap:0;border:1px solid var(--line);background:var(--surface)}
+.figband .fig{border:0;border-left:1px solid var(--line);border-top:4px solid var(--k)}
+.figband .fig:first-child{border-left:0}
+@media (max-width:680px){.figband .fig{border-left:0;border-bottom:1px solid var(--line)}}
+
+/* ---------------------------------------------------------------- legend chips for entity colours */
+.swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:baseline;background:var(--c,var(--ink))}
+.keyrow{display:flex;flex-wrap:wrap;gap:6px 14px;font:13.5px/1.3 var(--sans);color:var(--ink2);margin:4px 0 12px}
+
+/* ---------------------------------------------------------------- tables read as data */
+.tw table td.mono,.tw table td code,table .cve{white-space:nowrap}
+table td.num,table th.num{font-variant-numeric:tabular-nums lining-nums}
+.tw tbody tr:hover td{background:color-mix(in srgb,var(--acc) 6%,transparent)}
+.tag.good{color:var(--st-good)} .tag.bad{color:var(--st-bad)} .tag.warn,.tag.amb{color:var(--st-warn)}
+.tag.src{font-weight:500;color:var(--ink2);border:1px solid var(--line)}
+
+/* ---------------------------------------------------------------- status section */
+.statusgrid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.kv{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:7px 14px;margin:0;font-size:14.5px}
+.kv dt{color:var(--mut)}
+.kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.kv dd.mono,.kv .mono{font:13px/1.4 var(--mono)}
+.health{display:inline-flex;align-items:center;gap:7px;font:600 13.5px var(--sans);color:var(--st,var(--ink2))}
+.health:before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
+.health.good{--st:var(--st-good)} .health.bad{--st:var(--st-bad)} .health.warn{--st:var(--st-warn)} .health.off{--st:var(--mut)}
+.jobs{display:grid;gap:8px;margin-top:12px}
+.job{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:10px 12px;border:1px solid var(--line);background:var(--bg2)}
+.job .health{grid-row:span 2}
+.job small{grid-column:2/4;color:var(--mut)}
+.sec-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.wave-list{max-height:280px;overflow:auto;margin:8px 0 0;padding:0;list-style:none;font-size:13.5px}
+.wave-list li{padding:6px 0;border-top:1px solid var(--line)}
+.wave-list li small{display:block;color:var(--mut)}
+
+/* ---------------------------------------------------------------- data pill = health light */
+a.pill{text-decoration:none;color:inherit;display:inline-flex;align-items:center;gap:7px}
+a.pill:hover{text-decoration:underline;text-underline-offset:3px}
+.pill-dot{width:8px;height:8px;border-radius:50%;background:var(--mut);flex:none}
+[data-health=good] .pill-dot{background:var(--st-good)}
+[data-health=warn] .pill-dot{background:var(--st-warn)}
+[data-health=bad] .pill-dot{background:var(--st-bad)}
+
+/* Cards waiting to be revealed are tilted in 3D (depth.css); clip the sideways spill so the page never scrolls sideways. */
+.view{overflow-x:clip}
+/* Tick labels sit under their tick; the scale ends show only when a meter has no reference ticks. */
+.fig-scale.ticked{position:relative;display:block;height:16px}
+.fig-scale.ticked .tk{position:absolute;top:0;white-space:nowrap;transform:translateX(-50%)}
+.fig-scale.ticked .tk.l{transform:none}
+.fig-scale.ticked .tk.r{transform:translateX(-100%)}
+.fig-scale.ticked .tk i{display:none}

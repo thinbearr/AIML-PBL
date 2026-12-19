@@ -590,8 +590,17 @@ local and team mode, HTTPS with a generated certificate, importer and version un
 8. **Limits & roadmap** – what is simulated, what is not claimed, phase list
 
 Hidden pages (type the address after the port): `#/pipeline` (How it works), `#/data` (Data & labels, with sources),
-`#/cves` (Explain a CVE), `#/extend` (Extensions), `#/replay` (Strategy replay). Every page follows the served
-dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200–500 hosts) and re-runs every optimizer.
+`#/cves` (Explain a CVE), `#/extend` (Extensions), `#/replay` (Strategy replay), `#/status` (System status: service
+health, live-refresh state, the live CVE catalogue, loaded-inventory settings, both Drift Guard reports and a background
+jobs panel for `/api/jobs`; the data pill in the top bar links here and shows a green, amber or red health dot). Every
+page follows the served dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200–500 hosts) and
+re-runs every optimizer.
+
+Headline numbers are drawn as figures (`fig()` in `web/app.js`, styles in `web/design.css`). Each one carries its kind
+(model quality, plan outcome, hindsight check, effort and time, live monitoring, volume, setting, public score) as a
+coloured top rule, icon and label; says whether higher or lower is better; and shows signed differences against the
+fair baseline (for example EPSS + ILP) with a meter and reference ticks where a scale exists. Strategy colours are one
+validated palette (light and dark) shared by every chart.
 
 ## Code map
 | Stage | File |

@@ -67,7 +67,11 @@ PAGES.upload.render = async v => {
     const howRows = [["Scanner findings", m.findings || 0, "CVE ids taken as-is"], ["Version-matched", m.versioned || 0, real ? "NVD CPE version ranges" : "—"],
       ["Assumed (no version)", m.assumed || 0, "all open CVEs of the product"], ["No known CVE", m.not_affected_total || 0, "installed version not affected"],
       ["Patched by the OS update", m.serviced_by_os_total || 0, "e.g. IIS on Windows"]];
-    result.innerHTML = `<div class="grid g4 mt">${kpi("Hosts", rp.hosts, `${rp.matched_rows} rows matched`, "acc")}${kpi("Products matched", rp.products, rp.unmatched_total ? `${rp.unmatched_total} rows skipped` : "all rows matched", rp.unmatched_total ? "amb" : "")}${kpi("Open CVEs attached", nf(rp.cves), `${nf(rp.instances)} host–CVE instances`)}${kpi("Candidate patches", rp.patches, `${nf(rp.total_cost)} h total effort`, "amb")}</div>
+    result.innerHTML = `<div class="mt">${figs([
+      fig({ kind: "count", label: "Hosts", value: nf(rp.hosts), sub: `${nf(rp.matched_rows)} rows matched` }),
+      fig({ kind: "count", label: "Products matched", value: nf(rp.products), sub: rp.unmatched_total ? `<span class="tag warn">${nf(rp.unmatched_total)} rows skipped</span>` : "all rows matched" }),
+      fig({ kind: "count", label: "Open CVEs attached", value: nf(rp.cves), sub: `${nf(rp.instances)} host–CVE instances` }),
+      fig({ kind: "count", label: "Candidate patches", value: nf(rp.patches), sub: `${nf(rp.total_cost)} h to apply them all` })])}</div>
       <div class="grid g2 mt"><div class="card"><h3>How CVEs were attached</h3><p class="sub">Host/product pairs by evidence type</p><div class="tw" style="max-height:none"><table><thead><tr><th>Evidence</th><th class="num">Pairs</th><th>Meaning</th></tr></thead><tbody>${howRows.map(([a, b, c]) => `<tr><td>${a}</td><td class="num"><b>${b}</b></td><td class="mut">${c}</td></tr>`).join("")}</tbody></table></div>
         ${m.unknown_cves?.length ? `<h3 class="mt">CVE ids not in the dataset</h3><div class="chips">${m.unknown_cves.map(u => `<span class="tag bad">✗ ${esc(u.cve_id)} ×${u.rows}</span>`).join("")}</div>` : ""}
         ${rp.mapping.length ? `<h3 class="mt">How your software names were matched</h3><div class="tw" style="max-height:260px"><table><thead><tr><th>You wrote</th><th>Matched to</th><th class="num">Rows</th></tr></thead><tbody>${rp.mapping.map(x => `<tr><td>${esc(x.raw)}</td><td class="mono" style="color:var(--acc)">✓ ${esc(x.product)}</td><td class="num">${x.rows}</td></tr>`).join("")}</tbody></table></div>` : ""}

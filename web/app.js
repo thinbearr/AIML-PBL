@@ -3,15 +3,18 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const ST = { meta: null, plan: null, strategies: null, pct: 20, strategy: "ml_ilp", dt: 25, deps: true, ext: false,
   batchDt: false, robustSigma: 0, haGroups: false, obj3: false, hindsight: false, notes: false, tour: null };
+/* Each strategy keeps one colour everywhere (validated palette in design.css). */
 const STRAT = {
-  random: { name: "Random", color: "var(--mut)", desc: "Lower bound. Picks patches blindly until the budget is spent." },
-  cvss_sorted: { name: "CVSS-sorted", color: "var(--ink2)", desc: "What most teams do today: highest CVSS severity first." },
-  epss_sorted: { name: "EPSS-sorted", color: "var(--ink)", desc: "Public exploit predictor: patches ranked by total EPSS, ignoring cost." },
-  epss_ilp: { name: "EPSS + ILP", color: "var(--ink2)", desc: "Same optimizer and risk model with EPSS in place of our model: the fair model-vs-model baseline." },
-  ml_greedy: { name: "ML + Greedy", color: "var(--acc)", desc: "Our risk model; ranks patches by benefit ÷ cost." },
-  ml_ilp: { name: "ML + ILP", color: "var(--acc)", desc: "Our risk model; exact optimum for the linear budget problem." },
-  ml_nsga2: { name: "ML + NSGA-II", color: "var(--acc)", desc: "Our risk model; genetic search, handles non-linear extensions." },
+  random: { name: "Random", color: "var(--s-random)", desc: "Lower bound. Picks patches blindly until the budget is spent." },
+  cvss_sorted: { name: "CVSS-sorted", color: "var(--s-cvss)", desc: "What most teams do today: highest CVSS severity first." },
+  epss_sorted: { name: "EPSS-sorted", color: "var(--s-epss-sorted)", desc: "Public exploit predictor: patches ranked by total EPSS, ignoring cost." },
+  epss_ilp: { name: "EPSS + ILP", color: "var(--s-epss)", desc: "Same optimizer and risk model with EPSS in place of our model: the fair model-vs-model baseline." },
+  ml_greedy: { name: "ML + Greedy", color: "var(--s-greedy)", desc: "Our risk model; ranks patches by benefit ÷ cost." },
+  ml_ilp: { name: "ML + ILP", color: "var(--s-ilp)", desc: "Our risk model; exact optimum for the linear budget problem." },
+  ml_nsga2: { name: "ML + NSGA-II", color: "var(--s-nsga)", desc: "Our risk model; genetic search, handles non-linear extensions." },
 };
+/* Scorers compared on the model pages: our model, EPSS, CVSS and chance use the same colours as their strategies. */
+const SCORER = { model: "var(--s-ilp)", epss: "var(--s-epss)", cvss: "var(--s-cvss)", random: "var(--s-random)", base: "var(--s-nsga)", other: "var(--s-random)" };
 const ICON = {
   home: "M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
   flow: "M4 6h6v4H4zM14 14h6v4h-6zM10 8h4a2 2 0 0 1 2 2v4",
@@ -27,6 +30,10 @@ const ICON = {
   sun: "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   play: "M7 4l13 8-13 8z", note: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5", db2: "M12 4v16M4 12h16",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", pulse: "M3 12h4l2-6 4 12 2-6h6",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  ruler: "M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
 };
 const ic = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>`;
 
@@ -100,13 +107,63 @@ const metricNotes = {
   "Gap to ILP":"The relative shortfall of the selected genetic solution against the exact linear benchmark.",
   "Beats ILP by":"The improvement over the linear solver’s plan when scored on the extended objective."
 };
+/* ---------- figures (stat tiles) ----------
+   Every number on the site is one of these kinds, and each kind has its own colour, icon and tag, so a model score
+   never looks like a patch count:
+     model  how well the model ranks / predicts        plan   what a patch plan achieves (modelled)
+     hind   checked against later real exploitation    cost   hours, seconds, effort
+     watch  monitoring of live data (drift, freshness)  count  sizes of data sets and inventories
+     ref    a fixed setting or reference value       input  a public score of one CVE (CVSS, EPSS) */
+const FIG_KIND = {
+  model: ["brain", "Model quality"], plan: ["plan", "Plan outcome"], hind: ["eye", "Hindsight check"],
+  cost: ["clock", "Effort and time"], watch: ["pulse", "Live monitoring"], count: ["db", "Volume"], ref: ["ruler", "Setting"], input: ["bug", "Public score"],
+};
+/* A signed difference against a named reference. Colour = direction × whether up is good; the arrow and words carry it too. */
+function figDelta(v, ref, { label, better, mode = "abs", d = 3 } = {}) {
+  if (!Number.isFinite(+v) || !Number.isFinite(+ref)) return "";
+  const diff = v - ref, eps = Math.max(Math.abs(ref), 1e-9) * 1e-6;
+  const dir = Math.abs(diff) <= eps ? 0 : Math.sign(diff);
+  const tone = !dir ? "flat" : !better ? "neutral" : (dir > 0) === (better === "up") ? "good" : "bad";
+  const mag = mode === "pts" ? `${nf(Math.abs(diff), 1)} pts` : mode === "rel" ? `${nf(Math.abs(diff) / Math.abs(ref || 1) * 100, 0)}%`
+    : mode === "x" ? `${nf(v / ref, 1)}×` : nf(Math.abs(diff), d);
+  const refText = mode === "pts" ? pc(ref, 1) : mode === "x" ? "" : nf(ref, d);
+  const word = !dir ? "same as" : mode === "x" ? "of" : dir > 0 ? (mode === "rel" ? "more than" : "above") : (mode === "rel" ? "less than" : "below");
+  const arrow = !dir ? "=" : dir > 0 ? "▲" : "▼";
+  return `<span class="fig-delta ${tone}"><span class="ar" aria-hidden="true">${arrow}</span>${dir ? (mode === "x" ? mag : `${dir > 0 ? "+" : "−"}${mag}`) : ""}<span class="vs">${word} ${label}${refText ? " " + refText : ""}</span></span>`;
+}
+/* fig({ label, value, unit, of, kind, better:"up"|"down", vs:[{v, label, mode, d}], num, meter:{v, max, ticks:[{v,label,alarm}]},
+        sub, note, hero, muted, href, cls, extra }) */
+function fig(o) {
+  const kind = FIG_KIND[o.kind] ? o.kind : "count", [icon, tag] = FIG_KIND[kind];
+  let value = o.value ?? "–", unit = o.unit || "";
+  if (!unit && typeof value === "string") { const m = /^([−+-]?[\d,]*\.?\d+)\s?(%|h|s|d|×|pts)$/.exec(value.trim()); if (m) [value, unit] = [m[1], m[2]]; }
+  const num = o.num ?? (typeof o.value === "number" ? o.value : parseFloat(String(value).replace(/,/g, "")));
+  const deltas = (o.vs || []).filter(Boolean).map(c => figDelta(num, c.v, { better: o.better, ...c })).join("");
+  const dirText = o.better === "up" ? "↑ higher is better" : o.better === "down" ? "↓ lower is better" : "";
+  let meter = "";
+  if (o.meter && Number.isFinite(+o.meter.v)) {
+    const max = o.meter.max || 100, at = x => Math.max(0, Math.min(100, x / max * 100)), ticks = (o.meter.ticks || []).filter(t => Number.isFinite(+t.v));
+    const range = `0 to ${nf(max)}${o.meter.unit ?? unit}`;
+    meter = `<div class="fig-meter" role="img" aria-label="${esc(o.label)}: ${esc(value)}${esc(unit)} on a scale of ${esc(range)}${ticks.map(t => `; ${esc(t.label)} at ${nf(t.v, max > 2 ? 1 : 3)}`).join("")}"><i style="width:${at(o.meter.v)}%"></i>${ticks.map(t => `<b class="${t.alarm ? "alarm" : ""}" style="left:${at(t.v)}%"></b>`).join("")}</div>`;
+    if (o.meter.scale !== false) meter += ticks.length
+      ? `<div class="fig-scale ticked" aria-hidden="true">${ticks.map(t => { const x = at(t.v); return `<span class="tk${t.alarm ? " alarm" : ""}${x < 18 ? " l" : x > 82 ? " r" : ""}" style="left:${x}%">${esc(t.label)}</span>`; }).join("")}</div>`
+      : `<div class="fig-scale" aria-hidden="true"><span>0</span><span>${nf(max)}${esc(o.meter.unit ?? unit)}</span></div>`;
+  }
+  const note = o.note ?? metricNotes[o.label];
+  const head = `<div class="fig-head"><span class="fig-kind">${ic(icon, 14)}${tag}</span>${note ? `<span class="fig-info" aria-hidden="true">i</span>` : ""}</div>`;
+  const cls = `fig k-${kind}${o.hero ? " hero" : ""}${o.muted ? " muted" : ""}${o.cls ? " " + o.cls : ""}`;
+  const isNum = /^[−+-]?[\d,]*\.?\d+$/.test(String(value));
+  const face = `<div class="fig-in">${head}<div class="fig-label">${o.label}</div>${dirText ? `<div class="fig-dir">${dirText}</div>` : ""}
+    <div class="fig-value">${o.muted ? ic("lock", 18) : ""}<span class="${isNum ? "n count" : "n"}">${value}</span>${unit ? `<span class="u">${unit}</span>` : ""}${o.of ? `<span class="of">${o.of}</span>` : ""}</div>
+    ${deltas}${meter}${o.sub ? `<p class="fig-sub">${o.sub}</p>` : ""}${o.extra || ""}</div>`;
+  if (o.href) return `<a class="${cls}" href="${o.href}">${face}</a>`;
+  if (!note) return `<div class="${cls}">${face}</div>`;
+  return `<details class="${cls}"><summary>${face}</summary><p class="metric-note">${note}</p></details>`;
+}
+const figs = (items, cls = "") => `<div class="figs ${cls}">${items.filter(Boolean).join("")}</div>`;
+/* Older call style, kept so nothing that still uses it breaks. */
 function kpi(label, value, sub = "", cls = "", extra = "") {
-  const genetic = label.startsWith("NSGA-II @");
-  const highlight = genetic || ["RF PR-AUC","Planner model PR-AUC","Modelled risk removed","Positive rate","Products matched"].includes(label);
-  const note = genetic ? "Risk removed by the genetic solution at the selected budget." : metricNotes[label];
-  const face = `<span class="v">${highlight ? `<mark>${value}</mark>` : value}</span><span class="l">${label}</span><span class="s">${sub}</span>`;
-  if (!note) return `<div class="card kpi ${cls}">${face}${extra}</div>`;
-  return `<details class="card kpi ${cls}"><summary>${face}${extra}</summary><p class="metric-note">${note}</p></details>`;
+  return fig({ label, value, sub, extra, kind: cls === "acc" ? "plan" : "count" });
 }
 function press(button, selected) {
   button.classList.toggle("on", selected);
@@ -204,7 +261,7 @@ function buildNav(part) {
 function buildShell() {
   // The eight sections scroll sideways when they don't fit; Appendices sits outside the scroller so its dropdown is never clipped.
   buildNav(ST.part || "about");
-  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><span class="pill syn" id="datapill">Synthetic data</span><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
+  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><a class="pill syn" id="datapill" href="#/status"><i class="pill-dot" aria-hidden="true"></i><span id="datapill-t">Synthetic data</span></a><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
   const setMode = mode => {
     setInkCursors(mode);
     document.documentElement.dataset.theme = mode;
@@ -226,8 +283,8 @@ function buildShell() {
 function updatePill() {
   const m = ST.meta;
   const real = m.dataset === "real";
-  $("#datapill").textContent = real ? "Real data · NVD + KEV + EPSS" : "Synthetic data";
-  $("#datapill").title = m.model?.data || "";
+  $("#datapill-t").textContent = real ? "Real data · NVD + KEV + EPSS" : "Synthetic data";
+  $("#datapill").title = `${m.model?.data || ""}${m.model?.data ? "\n" : ""}Open the system status page`;
   $("#invpill").innerHTML = m.source === "upload"
     ? `${ic("net", 14)} <b style="color:var(--acc)">uploaded</b> ${esc(m.name)} · ${m.hosts} hosts · ${m.patches} patches`
     : `${ic("net", 14)} ${m.hosts} hosts · ${m.patches} patches`;
@@ -310,6 +367,7 @@ async function boot() {
   buildShell();
   let session = { team: false };
   try { session = await api("/api/session"); } catch {}
+  ST.session = session;
   if (session.team && !session.user) { showSignIn(); return; }
   if (session.team) accountMenu(session);
   if (session.team && !session.workspace) {
@@ -322,6 +380,12 @@ async function boot() {
   const checkFreshness = async () => {
     try {
       const health = await api("/api/health");
+      ST.health = health;
+      /* The data pill doubles as a health light: green fresh, amber drift or warnings, red stale or failed refresh. */
+      const rf = health.refresh, dr = health.receipt_drift || health.drift;
+      const tone = health.status !== "ok" || rf?.stale || rf?.state === "failed" ? "bad" : (rf?.warnings || []).length || dr?.drift_detected ? "warn" : "good";
+      const pill = $("#datapill");
+      if (pill) { pill.dataset.health = tone; pill.setAttribute("aria-label", `${$("#datapill-t").textContent}. System status: ${{ good: "healthy", warn: "check the status page", bad: "needs attention" }[tone]}`); }
       let banner = document.querySelector("#refresh-warning");
       const warnings = health.refresh?.warnings || [];
       if (!warnings.length) { banner?.remove(); return; }

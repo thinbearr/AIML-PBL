@@ -16,6 +16,7 @@ const NAV = [
   { id: "cves", n: "A3", nav: "Explain a CVE", hidden: true, part: "about" },
   { id: "extend", n: "A4", nav: "Extensions", hidden: true, part: "about" },
   { id: "replay", n: "A5", nav: "Strategy replay", hidden: true, part: "tool" },
+  { id: "status", n: "A6", nav: "System status", hidden: true, part: "tool" },
 ];
 const PAGES = {};
 NAV.forEach(p => PAGES[p.id] = p);
@@ -97,7 +98,11 @@ PAGES.data.render = async (v, token) => {
   if (token !== _routeToken) return;
   v.innerHTML = head({ kick: "Step 3 · Data & labels", title: "What the model learns from — and what it must never see", lede: "Features come from the vulnerability record at publication time. The label comes later: did CISA add it to the Known Exploited Vulnerabilities catalog within a year?",
     explain: { what: "The CVE corpus, how it is split by date into train / validation / test, and how rare the positive (exploited) class is.", why: "KEV positives are rare, so high accuracy alone tells us little. A random split would mix future observations into training. Time-based splitting mimics real deployment.", say: "Point at the timeline: the test period starts after both training and validation end. Then show that CVSS bands barely separate exploited from non-exploited CVEs." } }) +
-    `<div class="grid g4">${kpi("CVEs in corpus", nf(d.total), "after 12-month censoring")}${kpi("Exploited (label = 1)", nf(d.positives), "KEV within 365 days", "amb")}${kpi("Positive rate", pc(d.rate, 2), "severe class imbalance", "acc")}${kpi("Label window", d.label_window + " d", "publication → KEV date")}</div>
+    `${figs([
+      fig({ kind: "count", label: "CVEs in corpus", value: nf(d.total), sub: `after 12-month censoring${d.download_date ? ` · labels as of ${esc(d.download_date)}` : ""}` }),
+      fig({ kind: "count", label: "Exploited (label = 1)", value: nf(d.positives), of: `of ${nf(d.total)}`, sub: "added to CISA KEV within 365 days" }),
+      fig({ kind: "count", label: "Positive rate", value: pc(d.rate, 2), sub: `about <b>1 in ${nf(100 / d.rate)}</b> CVEs, so accuracy alone says little` }),
+      fig({ kind: "ref", label: "Label window", value: d.label_window + " d", sub: "publication date → KEV date" })])}
     <div class="card mt"><div class="head"><div class="grow"><h3>Time-based split</h3><div class="sub">Older CVEs train the model, a later period tunes it and calibrates probabilities, the latest period is the held-out test.</div></div></div>
     <div class="timeline">${d.splits.map(s => `<div style="flex:${s.n};background:${cols[s.split]}">${s.split.toUpperCase()} · ${nf(s.n)}</div>`).join("")}</div>
     <div style="display:flex;margin-top:8px">${d.splits.map(s => `<div style="flex:${s.n};font-size:12px;color:var(--mut)">${s.range} · <b style="color:var(--ink2)">${s.pos}</b> exploited</div>`).join("")}</div><p class="caption">Split widths reflect the number of CVEs in each publication period.</p></div>
@@ -118,7 +123,7 @@ PAGES.model.render = async (v, token) => {
   const meta = M._meta, top = M.planner ? "planner" : "random_forest", pm = M[top];
   const modelNames = meta.model_names || { random_forest: "Random Forest", gradient_boosting: "Gradient boosting", logreg: "Logistic regression", decision_tree: "Decision tree" };
   const names = { planner: `${pm.name || "Planner"} (planner)`, ...modelNames, cvss_baseline: "CVSS only", epss_baseline: "EPSS alone" };
-  const colors = k => k === "planner" ? "var(--acc)" : k.includes("bert") ? "var(--vio)" : k.includes("xgboost") ? "var(--sky)" : k === "cvss_baseline" ? "var(--ink2)" : k === "epss_baseline" ? "var(--ink)" : "var(--acc2)";
+  const colors = k => k === "planner" ? SCORER.model : k === "cvss_baseline" ? SCORER.cvss : k === "epss_baseline" ? SCORER.epss : k === (pm.base_model || "random_forest") ? SCORER.base : SCORER.other;
   const bars = k => Object.keys(names).filter(n => M[n] && M[n][k] != null).map(n => ({ label: names[n], value: M[n][k], color: colors(n), hi: n === top }));
   const stacked = !!pm.stacked_with_epss, baseKey = pm.base_model || "random_forest", base = M[baseKey] || M.random_forest, baseName = modelNames[baseKey] || "Random Forest";
   const rf = base, tm = meta.text_model;
@@ -130,7 +135,16 @@ PAGES.model.render = async (v, token) => {
   if (token !== _routeToken) return;
   v.innerHTML = head({ kick: "Step 4 · Exploit-probability model", title: "From a CVE record to a calibrated probability", lede: "Cost-sensitive tree models predict P(exploited within a year). A missed exploited CVE is far more expensive than a false alarm — and the probabilities are calibrated so they can be multiplied into risk.",
     explain: { what: "Test-period performance of every model against the CVSS-only and EPSS baselines, calibration, feature importances and a live cost-ratio slider.", why: "Accuracy would reward predicting 'never exploited'. PR-AUC and recall@100 measure what a patch team needs: are the exploited CVEs near the top of the list?", say: stacked ? "Walk the model-selection table: each candidate is judged across two rolling validation years, the winner is stacked with EPSS, and only then is the untouched test year scored. Finish on the cost-ratio slider." : "Show RF beating CVSS. Then be upfront: EPSS wins here because it carries richer signals — the synopsis predicts exactly that. Finish on the cost-ratio slider." } }) +
-    `<div class="grid g4">${kpi("Planner model PR-AUC", nf(pm.pr_auc, 3), stacked ? `${esc(baseName)} alone ${nf(base.pr_auc, 3)} · EPSS ${nf(M.epss_baseline.pr_auc, 3)}` : `CVSS-only: ${nf(M.cvss_baseline.pr_auc, 3)}`, "acc")}${kpi("Planner recall@100", pc(pm["recall@100"] * 100, 1), stacked ? `EPSS alone: ${pc(M.epss_baseline["recall@100"] * 100, 1)}` : `CVSS-only: ${pc(M.cvss_baseline["recall@100"] * 100, 1)}`, "acc")}${kpi("Brier (calibrated)", nf(pm.brier_calibrated, 4), `${esc(baseName)} alone: ${nf(base.brier_calibrated, 4)}`)}${kpi("Test set", nf(meta.n_test), `${meta.test_positives} later exploited`, "amb")}</div>
+    `${figs([
+      fig({ kind: "model", hero: true, label: "Planner model PR-AUC", value: nf(pm.pr_auc, 3), better: "up",
+        vs: stacked ? [{ v: M.epss_baseline.pr_auc, label: "EPSS alone" }, { v: base.pr_auc, label: `${esc(baseName)} alone` }] : [{ v: M.cvss_baseline.pr_auc, label: "CVSS only" }],
+        meter: { v: pm.pr_auc, max: 1, unit: "", ticks: [{ v: M.epss_baseline.pr_auc, label: "EPSS" }] }, sub: `test year · ${esc(pm.name || "planner")}` }),
+      fig({ kind: "model", label: "Planner recall@100", value: pc(pm["recall@100"] * 100, 1), better: "up",
+        vs: [{ v: (stacked ? M.epss_baseline : M.cvss_baseline)["recall@100"] * 100, label: stacked ? "EPSS alone" : "CVSS only", mode: "pts" }],
+        meter: { v: pm["recall@100"] * 100, ticks: [{ v: M.epss_baseline["recall@100"] * 100, label: "EPSS" }] }, sub: `${Math.round(pm["recall@100"] * meta.test_positives)} of ${meta.test_positives} exploited CVEs in the top 100` }),
+      fig({ kind: "model", label: "Brier (calibrated)", value: nf(pm.brier_calibrated, 4), better: "down",
+        vs: [{ v: base.brier_calibrated, label: `${esc(baseName)} alone`, d: 4 }], sub: "mean squared error of the probability" }),
+      fig({ kind: "count", label: "Test set", value: nf(meta.n_test), sub: `<b>${meta.test_positives}</b> later exploited · train ${nf(meta.n_train)} · validation ${nf(meta.n_val)}` })])}
     <div class="grid g2 mt"><div class="card"><h3>PR-AUC (higher is better)</h3><p class="sub">Area under the precision–recall curve · test period</p><div id="m-pr"></div></div><div class="card"><h3>Recall @ top-100</h3><p class="sub">Share of all exploited CVEs found in the model's 100 highest-ranked CVEs</p><div id="m-rc"></div></div></div>
     <div class="callout mt">${stacked
       ? `<b>${esc(baseName)}</b> had ${chosenHow}, so it is the planner's base model. On its own it scores ${nf(base.pr_auc, 3)} on the test year versus EPSS's ${nf(M.epss_baseline.pr_auc, 3)}: EPSS sees exploit chatter and telemetry that NVD fields cannot. The two make different mistakes, so the planner uses a <b>stack</b> of both, fitted on the validation year: <b>${nf(pm.pr_auc, 3)}</b> on the untouched test year. EPSS enters only as it was known within 31 days of publication. Stacker weights: ${Object.entries(pm.coefficients || {}).map(([k, w]) => `${esc(k.replace(/_/g, " "))} ${nf(w, 2)}`).join(" · ")}.`
@@ -146,13 +160,6 @@ PAGES.model.render = async (v, token) => {
     <div class="card"><h3>The interpretable Decision Tree</h3><p class="sub">Top four levels — readable rules an analyst can challenge.</p><pre style="max-height:360px;overflow:auto;font:15px/1.5 var(--mono);background:var(--surface2);padding:12px;border-radius:1px;margin:0">${esc(m.tree)}</pre></div></div>`;
   BarChart($("#m-pr"), { max: Math.max(...bars("pr_auc").map(b => b.value)) * 1.15, fmt: v => nf(v, 3), rows: bars("pr_auc") });
   BarChart($("#m-rc"), { max: Math.max(...bars("recall@100").map(b => b.value)) * 1.15, fmt: v => pc(v * 100, 1), rows: bars("recall@100") });
-  const stress = m.metrics._meta.stress_experiment;
-  if (stress) {
-    const note = document.createElement("p");
-    note.className = "caption";
-    note.textContent = `The optional 20% missing-product experiment selected ${stress.selected} (validation mean ${nf(stress.folds[stress.selected].validation_mean, 3)}, stacked test PR-AUC ${nf(stress.test_stacked_pr_auc, 3)}). The experiment followed the observed 2024 gap.`;
-    v.appendChild(note);
-  }
   const calibrationTest = m.metrics._meta.calibration_experiment;
   if (calibrationTest) {
     const note = document.createElement("p");
@@ -168,15 +175,30 @@ PAGES.model.render = async (v, token) => {
         ? `New NVD records arrive without vendor/product, so they are routed to ${esc(route)}. The figures compare them with the 2024 publication-day records that model was trained on.`
         : "Compares incoming un-enriched Day-0 NVD receipts against the historical training distribution."}</div></div>
       <span class="tag ${d.drift_detected ? "bad" : "good"}">${d.drift_detected ? `Shift ${esc(d.severity)}` : rd ? "No shift vs training receipts" : "Nominal"}</span></div>
-      <div class="grid g4">${kpi("Missing CVSS vector", pc((dm.av_unknown_rate || 0) * 100, 1), ref(dm.av_unknown_ref), d.drift_detected ? "amb" : "")}
-      ${kpi("Missing CWE", pc((dm.cwe_zero_rate || 0) * 100, 1), ref(dm.cwe_zero_ref))}
-      ${kpi("CVSS PSI", nf(dm.cvss_psi || 0, 3), "observed scores only · alarm ≥ 0.200")}
-      ${kpi("Live CVEs guarded", nf(dm.n_batch || 0), `route: ${esc(route)}`, "acc")}</div>
-      ${(d.reasons || []).length ? `<ul class="small" style="color:var(--ink2);margin:12px 0 0;padding-left:18px">${d.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</section>`);
+      ${driftFigs(d, route)}
+      ${(d.reasons || []).length ? `<ul class="small" style="color:var(--ink2);margin:12px 0 0;padding-left:18px">${d.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+      <p class="small" style="margin:10px 0 0"><a class="textlink" href="#/status">Full drift reports and data freshness on the Status page →</a></p></section>`);
+  }
+  const sens = m.sensitivity || [];
+  if (sens.length) $("#thr").insertAdjacentHTML("afterend", `<h3 class="mt">Every cost ratio, judged on the test year</h3>
+    <p class="sub">The threshold is always chosen on validation data. Flagged = CVEs above the threshold in the test year; expected cost = missed exploits × ratio + false alarms.</p>
+    <div class="tw" style="max-height:none"><table><thead><tr><th class="num">Miss : false alarm</th><th class="num">Threshold</th><th class="num">Flagged (test)</th><th class="num">Expected cost</th></tr></thead>
+    <tbody>${sens.map(r => `<tr${String(meta.cost_ratio_fn_fp || "").startsWith(r.fn_fp_ratio + ":") ? ' class="sel"' : ""}><td class="num">${r.fn_fp_ratio} : 1${String(meta.cost_ratio_fn_fp || "").startsWith(r.fn_fp_ratio + ":") ? ' <span class="tag acc">study setting</span>' : ""}</td><td class="num">${nf(r.threshold, 4)}</td><td class="num">${nf(r.test_flagged)}</td><td class="num">${nf(r.test_expected_cost)}</td></tr>`).join("")}</tbody></table></div>`);
+  const calX = meta.calibration_experiment, stressX = meta.stress_experiment;
+  if (calX || stressX) {
+    const pol = calX ? Object.entries(calX.policies || {}) : [], foldKeys = stressX ? Object.keys(Object.values(stressX.folds || {})[0] || {}).filter(k => k !== "validation_mean") : [];
+    v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>How the remaining settings were chosen</h3>
+      <p class="sub">Each choice below was made on validation years only. Test-year columns are shown afterwards for honesty, never used to pick.</p>
+      <div class="grid g2">${calX ? `<div><h4 style="margin:0 0 6px">Calibration history (chosen on ${calX.validation_year})</h4><div class="tw" style="max-height:none"><table><thead><tr><th>Policy</th><th class="num">Validation Brier ↓</th><th class="num">Test Brier ↓</th><th class="num">Test PR-AUC ↑</th></tr></thead>
+        <tbody>${pol.map(([k, p]) => `<tr${k === calX.selected ? ' class="sel"' : ""}><td>${esc(k.replaceAll("_", " "))}${k === calX.selected ? ' <span class="tag acc">chosen</span>' : ""}</td><td class="num"><b>${nf(p.validation_brier, 5)}</b></td><td class="num">${nf(p.test_brier, 5)}</td><td class="num">${p.test_pr_auc != null ? nf(p.test_pr_auc, 3) : "–"}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+      ${stressX ? `<div><h4 style="margin:0 0 6px">Missing-product stress test (${nf(stressX.fraction * 100)}% of products hidden)</h4><div class="tw" style="max-height:none"><table><thead><tr><th>Model</th>${foldKeys.map(k => `<th class="num">${esc(k.replace("_", " "))}</th>`).join("")}<th class="num">Mean</th></tr></thead>
+        <tbody>${Object.entries(stressX.folds).sort((a, b) => b[1].validation_mean - a[1].validation_mean).map(([k, f]) => `<tr${k === stressX.selected ? ' class="sel"' : ""}><td>${esc(modelNames[k] || k)}${k === stressX.selected ? ' <span class="tag acc">would pick</span>' : ""}</td>${foldKeys.map(c => `<td class="num">${nf(f[c], 3)}</td>`).join("")}<td class="num"><b>${nf(f.validation_mean, 3)}</b></td></tr>`).join("")}</tbody></table></div>
+        <p class="small mut" style="margin:8px 0 0">Report only: the deployed rule is unchanged until the team adopts it. The stressed rule would also pick ${esc(modelNames[stressX.selected] || stressX.selected)} (test PR-AUC ${nf(stressX.test_pr_auc, 3)} alone, ${nf(stressX.test_stacked_pr_auc, 3)} stacked with EPSS).</p></div>` : ""}</div>
+      ${meta.follow_up_evidence?.historical_features ? `<p class="callout small mt">${esc(meta.follow_up_evidence.historical_features)}</p>` : ""}</section>`);
   }
   const cal = m.calibration, mx = Math.max(...cal.map(r => r.mean_predicted));
   LineChart($("#m-cal"), { height: 260, xlabel: "Mean predicted probability", ylabel: "Observed rate", xfmt: v => nf(v, 2), yfmt: v => nf(v, 2), xmax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))), ymax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))),
-    series: [{ name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [niceMax(mx), niceMax(mx)]] }, { name: pm.name || "Planner", color: "var(--acc)", dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });
+    series: [{ name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [niceMax(mx), niceMax(mx)]] }, { name: pm.name || "Planner", color: SCORER.model, dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });
   BarChart($("#m-fi"), { fmt: v => nf(v, 3), rows: m.importance.slice(0, 12).map(r => ({ label: r.feature.replace(/^(tf_|cwe_)/, m => m === "tf_" ? "word: " : "CWE-"), value: r.importance, color: "var(--acc)" })) });
   const upd = async () => {
     const ratio = Math.round(Math.pow(10, +$("#ratio").value / 40)); $("#r-val").textContent = `${ratio} : 1`;
@@ -213,7 +235,12 @@ PAGES.cves.render = async v => {
     if (!$("#c-detail") || selected !== id) return;
     $("#c-detail").innerHTML = `<div class="card"><div class="head"><div class="grow"><div class="kick" style="margin-bottom:4px">${esc(c.product)} · ${esc(c.vendor)}</div><h2 class="mono" style="font-size:20px">${c.cve_id}</h2><div class="sub">Published ${c.published} · CWE-${c.cwe} · AV:${c.av} · ${c.impact}</div></div></div>
       <p style="color:var(--ink2);margin-top:0">${esc(c.description)}</p>
-      <div class="grid g3"><div class="card flat kpi acc"><div class="v"><mark>${nf(c.p_exploit, 3)}</mark></div><div class="l">model p_exploit</div><div class="s">top ${nf(c.rank_pct, 1)}% of all CVEs</div></div><div class="card flat kpi"><div class="v">${nf(c.cvss, 1)}</div><div class="l">CVSS base score</div></div><div class="card flat kpi"><div class="v">${nf(c.epss, 2)}</div><div class="l">EPSS (baseline)</div></div></div>
+      ${c.operational_status && c.operational_status !== "active" ? `<p class="callout small"><span class="tag warn">${esc(c.operational_status)}</span> This CVE is marked ${esc(c.operational_status)} in the live catalogue.</p>` : ""}
+      ${figs([
+        fig({ kind: "model", label: "Model p_exploit", value: nf(c.p_exploit, 3), meter: { v: c.p_exploit, max: 1, unit: "", scale: false },
+          sub: `top <b>${nf(c.rank_pct, 1)}%</b> of all CVEs${c.raw_score != null ? ` · ${esc(c.model_name || "base model")} alone ${nf(c.raw_score, 3)} (average ${nf(c.baseline_raw, 3)})` : ""}`, note: "" }),
+        fig({ kind: "input", label: "CVSS base score", value: c.cvss_missing ? "none" : nf(c.cvss, 1), of: c.cvss_missing ? "" : "/ 10", sub: c.cvss_missing ? "NVD has not scored it yet" : "severity, not likelihood", note: "" }),
+        fig({ kind: "input", label: "EPSS (baseline)", value: nf(c.epss, 2), meter: { v: c.epss, max: 1, unit: "", scale: false }, sub: c.stacked_with_epss ? (c.stacked_with_epss.epss_known ? `percentile ${nf(c.stacked_with_epss.epss_percentile * 100, 1)} at decision time` : "no EPSS within 31 days of publication") : "public exploit predictor", note: "" })], "tight")}
       <h3 class="mt">What drove the score</h3><p class="sub">${c.score_source === "out_of_fold" ? "The displayed probability is out-of-fold. This explanation describes the final fitted classifier. " : ""}${c.shap ? `${esc(c.shap.method)} explains ${esc(c.model_name)} in ${esc(c.shap.units)}. Baseline ${nf(c.shap.baseline, 3)} plus all contributions equals ${nf(c.shap.output, 3)} before calibration.` : "Group occlusion measures the change in the base classifier's probability when a group is replaced with training examples."} Rightward bars raise the score. Leftward bars lower it.</p>
       <div id="c-contrib">${c.contrib.map(x => `<div style="display:grid;grid-template-columns:200px 1fr 70px;gap:10px;align-items:center;padding:4px 0"><span style="font-size:15px">${esc(x.group)}</span><div style="position:relative;height:12px;background:var(--bg2);border-radius:0"><div style="position:absolute;top:0;bottom:0;border-radius:0;${x.delta >= 0 ? `left:50%;width:${Math.abs(x.delta) / mx * 50}%;background:var(--bad)` : `right:50%;width:${Math.abs(x.delta) / mx * 50}%;background:var(--ink2)`}"></div><div style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--line2)"></div></div><span class="mono small" style="text-align:right;color:${x.delta >= 0 ? "var(--bad)" : "var(--ink2)"}">${x.delta >= 0 ? "+" : ""}${nf(x.delta, 3)}</span></div>`).join("")}</div>
       <p class="caption">Signed differences from the observed model score, grouped by feature family.</p>${c.stacked_with_epss ? `<div class="callout mt small">The planner's p_exploit combines this base score with EPSS: ${c.stacked_with_epss.epss_known ? `EPSS percentile at decision time <b>${nf(c.stacked_with_epss.epss_percentile * 100, 1)}</b>` : "no EPSS score existed within 31 days of publication"}.</div>` : ""}<div class="callout acc mt small">Appears on <b>${c.instances}</b> host${c.instances === 1 ? "" : "s"} in the current ${ST.meta.source === "upload" ? "uploaded inventory" : "simulated network"}.</div>
@@ -221,7 +248,7 @@ PAGES.cves.render = async v => {
     const rv = $("#c-rev"); if (rv) rv.onclick = e => { e.preventDefault(); ST.hindsight = true; select(id); };
     if (c.stack_explanation) {
       const s = c.stack_explanation;
-      $("#c-detail .card").insertAdjacentHTML("beforeend", `<h3>Final probability: EPSS stacker</h3><p class="sub">Exact Shapley contributions for the three stacker inputs. Baseline ${nf(s.baseline,5)} plus contributions equals ${nf(s.output,5)}. Stored score difference: ${nf(s.stored_score_difference,5)}.</p><ul>${s.contrib.map(x=>`<li>${esc(x.group)}: ${x.delta>=0?"+":""}${nf(x.delta,5)}</li>`).join("")}</ul>`);
+      $("#c-detail .card").insertAdjacentHTML("beforeend", `<h3>Final probability: EPSS stacker</h3><p class="sub">Exact Shapley contributions for the three stacker inputs. Baseline ${nf(s.baseline,5)} plus contributions equals ${nf(s.output,5)}. Stored probability ${nf(s.stored_probability ?? s.output,5)} (difference ${nf(s.stored_score_difference,5)}).</p><ul>${s.contrib.map(x=>`<li>${esc(x.group)}: ${x.delta>=0?"+":""}${nf(x.delta,5)}</li>`).join("")}</ul>`);
     }
   };
   $("#c-q").oninput = debounce(() => { page = 0; load(); }, 250);
@@ -230,12 +257,29 @@ PAGES.cves.render = async v => {
 };
 
 /* Data provenance, shown on the data page. */
+/* Drift Guard tiles: share of incoming records missing a field, against the reference the model was trained on. */
+function driftFigs(d, route, extra = false) {
+  const dm = d.metrics || {}, pct = x => (x || 0) * 100;
+  const rate = (label, k, note) => dm[k + "_rate"] == null ? "" : fig({ kind: "watch", label, value: pc(pct(dm[k + "_rate"]), 1),
+    vs: dm[k + "_ref"] != null ? [{ v: pct(dm[k + "_ref"]), label: "training reference", mode: "pts" }] : [],
+    meter: { v: pct(dm[k + "_rate"]), ticks: dm[k + "_ref"] != null ? [{ v: pct(dm[k + "_ref"]), label: "reference" }] : [] }, note });
+  return figs([
+    rate("Missing CVSS vector", "av_unknown", "Share of incoming records whose CVSS attack vector is unknown. The tick is the share in the records the routed model was trained on; a move either way is a shift."),
+    rate("Missing CWE", "cwe_zero", "Share of incoming records without a CWE weakness class, against the training reference."),
+    extra && rate("Missing vendor", "vendor_unknown", "Share of incoming records without a vendor in the CPE data. New NVD receipts usually have none until NVD enriches them."),
+    extra && rate("Missing product", "product_unknown", "Share of incoming records without a product in the CPE data."),
+    fig({ kind: "watch", label: "CVSS PSI", value: nf(dm.cvss_psi || 0, 3), better: "down", meter: { v: dm.cvss_psi || 0, max: .3, unit: "", ticks: [{ v: .1, label: "watch 0.10" }, { v: .2, label: "alarm 0.20", alarm: true }] },
+      note: "Population stability index of the observed CVSS scores versus the training reference. Below 0.10 is usually read as stable; 0.20 or more raises the alarm." }),
+    extra && dm.n_refs_mean != null && fig({ kind: "watch", label: "References per CVE", value: nf(dm.n_refs_mean, 2), sub: "mean number of reference links on incoming records" }),
+    fig({ kind: "count", label: "Live CVEs guarded", value: nf(dm.n_batch || 0), sub: `scored by <b>${esc(route || "the frozen model")}</b>` })]);
+}
 function sourcesCard(ds) {
   const src = ds?.sources;
   if (!src) return `<div class="callout mt"><b>Synthetic data.</b> A generator with the real schema, so the pipeline can be shown offline. The real study (NVD, CISA KEV and EPSS downloads) is served with <span class="mono">python server.py --dataset real</span>.</div>`;
   const rows = [["NVD (CVE records, CVSS, CPE)", `${nf(src.nvd.cves)} CVEs published ${src.nvd.published_from} → ${src.nvd.published_to}; downloaded ${src.nvd.downloaded}`],
     ["CISA KEV (label)", `catalog ${esc(src.kev.catalog_version)} (released ${src.kev.released}), ${nf(src.kev.entries)} entries`],
     ["EPSS (FIRST)", `${src.epss.snapshots} snapshots ${src.epss.first} → ${src.epss.last}; known at decision time for ${nf(src.epss.known_share * 100, 1)}% of CVEs`],
-    ["NVD version ranges", `${nf(src.version_ranges.rows)} ranges for the 40 supported products (version-aware uploads)`]];
+    ["NVD version ranges", `${nf(src.version_ranges.rows)} ranges covering ${nf(src.version_ranges.supported_with_ranges ?? src.version_ranges.cves)} of ${nf(src.version_ranges.supported_product_cves ?? src.version_ranges.cves)} CVEs of the supported products (version-aware uploads)`],
+    ...(src.splits ? [["Time split", `train ≤ ${esc(src.splits.train_end)} · validation ≤ ${esc(src.splits.val_end)} · test after`]] : [])];
   return `<div class="card mt"><h3>Data sources</h3><p class="sub">${esc(src.label)}. ${esc(src.censoring)}.</p><div class="tw" style="max-height:none"><table><tbody>${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</tbody></table></div></div>`;
 }

@@ -62,11 +62,24 @@ async function openMembers(owner) {
       <table class="tbl"><tbody>${members.map(x => `<tr><td>${esc(x.username)}</td><td>${x.role}</td></tr>`).join("")}</tbody></table>
       ${owner ? `<label class="f" for="mb-user">Username</label><input id="mb-user">
         <label class="f" for="mb-role">Role</label><select id="mb-role"><option>viewer</option><option>editor</option><option>owner</option><option value="none">remove</option></select>` : ""}
-      <div style="display:flex;gap:10px;margin-top:20px">${owner ? `<button class="btn" id="mb-go">Apply</button>` : ""}<button class="btn ghost" id="mb-x">Close</button></div>`;
+      <div style="display:flex;gap:10px;margin-top:20px">${owner ? `<button class="btn" id="mb-go">Apply</button>` : ""}<button class="btn ghost" id="mb-x">Close</button></div>
+      ${owner ? `<details class="mt"><summary><b>Reset a member's password</b></summary>
+        <p class="small mut">Owners only. At least 10 characters. Every session of that account ends, so resetting your own password signs you out.</p>
+        <form id="pw-form"><label class="f" for="pw-user">Member</label><select id="pw-user">${members.map(x => `<option>${esc(x.username)}</option>`).join("")}</select>
+          <label class="f" for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password" minlength="10" required>
+          <p class="small" id="pw-err" role="alert" style="color:var(--st-bad);min-height:1.2em;margin:6px 0 0"></p>
+          <button class="btn" id="pw-go">Set new password</button></form></details>` : ""}`;
     $("#mb-x").onclick = closeDrawer;
     if (owner) $("#mb-go").onclick = async () => {
       try { draw(await api("/api/workspaces/members", { username: $("#mb-user").value, role: $("#mb-role").value }, "POST")); toast("Members updated"); }
       catch (err) { toast("Error: " + err.message); }
+    };
+    if (owner) $("#pw-form").onsubmit = async e => {
+      e.preventDefault();
+      const go = $("#pw-go"); go.disabled = true; $("#pw-err").textContent = "";
+      try { await api("/api/workspaces/members/reset-password", { username: $("#pw-user").value, password: $("#pw-new").value }, "POST"); $("#pw-new").value = ""; toast(`Password reset for ${$("#pw-user").value}`); }
+      catch (err) { $("#pw-err").textContent = err.message; }
+      finally { go.disabled = false; }
     };
   };
   try { draw(await api("/api/workspaces/members")); } catch (err) { toast("Error: " + err.message); return; }
