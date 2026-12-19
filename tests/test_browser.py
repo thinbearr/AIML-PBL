@@ -1,0 +1,201 @@
+"""Open the site in a real browser: every page, the planner, the patch panel, print, and the Overview on both studies.
+
+Optional: needs `pip install -r requirements-browser.txt` and Chrome, Edge or `playwright install chromium`.
+Without them these tests skip, except where REQUIRE_BROWSER_TESTS=1 is set (CI), where a missing browser is a failure.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_team import stop
+
+try:
+    from playwright.sync_api import Error, sync_playwright
+except ImportError:
+    sync_playwright = None
+
+ROOT = Path(__file__).resolve().parents[1]
+REAL = ROOT / "data/processed/real"
+REQUIRED = os.environ.get("REQUIRE_BROWSER_TESTS") == "1"
+PAGES = ["intro", "model", "network", "pareto", "roadmap", "tool", "pipeline", "data", "cves", "extend", "replay", "status"]
+BROKEN = r"/Could not load|Something went wrong|\bundefined\b|\bNaN\b/"
+
+
+def launch(playwright):
+    """The bundled Chromium if it is installed, otherwise the Chrome or Edge already on the machine."""
+    problem = None
+    for channel in (None, "chrome", "msedge"):
+        try:
+            return playwright.chromium.launch(channel=channel)
+        except Error as exc:
+            problem = exc
+    if REQUIRED:
+        raise problem
+    raise unittest.SkipTest("No Chromium, Chrome or Edge could be started")
+
+
+class BrowserCase(unittest.TestCase):
+    """One server and one browser per class; a fresh context (no saved theme or settings) per test."""
+    dataset = "synthetic"
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is BrowserCase:
+            raise unittest.SkipTest("base class")
+        if sync_playwright is None:
+            if REQUIRED:
+                raise RuntimeError("playwright is not installed")
+            raise unittest.SkipTest("playwright is not installed (requirements-browser.txt)")
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = launch(playwright)
+        cls.addClassCleanup(cls.browser.close)
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        server = subprocess.Popen([sys.executable, "-u", "server.py", "0", "--dataset", cls.dataset, "--no-browser", "--workers", "1",
+                                   "--db", str(Path(folder.name) / "db.sqlite3")], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        cls.addClassCleanup(stop, server)
+        for line in server.stdout:
+            if line.startswith("Demo running at "):
+                cls.base = line.split()[3].rstrip("/")
+                break
+        else:
+            raise RuntimeError("The server exited before announcing a port")
+
+    def open(self, route, width=1280, height=850, **options):
+        """Open a page and fail the test later if the browser reported any error or loaded anything from another site."""
+        context = self.browser.new_context(viewport={"width": width, "height": height}, **options)
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.set_default_timeout(60_000)
+        self.problems = []
+        page.on("pageerror", lambda error: self.problems.append(f"script error: {error}"))
+        page.on("console", lambda message: self.problems.append(f"console: {message.text}") if message.type == "error" else None)
+        page.on("request", lambda request: None if request.url.startswith((self.base, "data:", "blob:"))
+                else self.problems.append(f"request to another site: {request.url}"))
+        page.goto(f"{self.base}/#/{route}")
+        return page
+
+    def settled(self, page, route):
+        """Wait until the route shows real content: no loading placeholder left and more than a heading on screen."""
+        page.wait_for_function("id => location.hash.startsWith('#/' + id) && !document.querySelector('#view .skel')"
+                               " && document.querySelector('#view').innerText.length > 200", arg=route)
+
+
+class SiteTest(BrowserCase):
+    def test_every_page_opens_without_errors(self):
+        for width, height in ((1280, 850), (390, 844)):
+            page = self.open("intro", width, height)
+            for route in PAGES:
+                with self.subTest(route=route, width=width):
+                    page.evaluate("id => { location.hash = '#/' + id }", route)
+                    self.settled(page, route)
+                    found = page.evaluate(f"() => document.querySelector('#view').innerText.match({BROKEN})?.[0] ?? null")
+                    self.assertIsNone(found, f"{route} shows {found!r}")
+                    ids = page.evaluate("() => { const n = {}; document.querySelectorAll('[id]').forEach(e => n[e.id] = (n[e.id] || 0) + 1);"
+                                        " return Object.keys(n).filter(id => n[id] > 1) }")
+                    self.assertEqual(ids, [], f"{route} repeats element ids")
+                    page.evaluate("() => { document.scrollingElement.scrollLeft = 500 }")
+                    self.assertEqual(page.evaluate("() => document.scrollingElement.scrollLeft"), 0, f"{route} scrolls sideways")
+            self.assertEqual(self.problems, [])
+
+    def test_planner_replans_and_remembers_its_settings(self):
+        page = self.open("tool?s=planner&pct=20")
+        solved = "pct => ST.plan?.pct === pct && document.querySelector('#pl-main')?.getAttribute('aria-busy') === 'false'"
+        page.wait_for_function(solved, arg=20)
+        before = page.evaluate("() => ST.plan.n_selected")
+        # a fast drag: only the last value may end up on screen
+        page.evaluate("() => { const s = document.querySelector('#pct'); for (const v of [22, 25, 28, 31, 35]) {"
+                      " s.value = v; s.dispatchEvent(new Event('input', { bubbles: true })) } s.dispatchEvent(new Event('change', { bubbles: true })) }")
+        page.wait_for_function(solved, arg=35)
+        self.assertGreater(page.evaluate("() => ST.plan.n_selected"), before)
+        self.assertIn("35% plan", page.inner_text("#pl-status"))
+        self.assertIn("pct=35", page.url)
+        page.reload()
+        page.wait_for_function(solved, arg=35)
+        self.assertEqual(page.input_value("#pct"), "35")
+        self.assertEqual(self.problems, [])
+
+    def test_patch_panel_names_the_patch_and_leads_to_the_map(self):
+        page = self.open("tool?s=planner")
+        row = page.locator("#pl-table tr.click").first
+        row.wait_for()
+        patch = page.evaluate("() => ST.plan.plan.reduce((best, r) => r.benefit > best.benefit ? r : best)")
+        row.click()
+        follow = page.locator("[data-follow-patch]")
+        follow.wait_for()
+        shown = page.evaluate("() => ({ title: document.querySelector('#drawer-title').textContent, label: document.querySelector('#dk').textContent })")
+        self.assertIn(f"#{patch['patch_id']}", shown["label"])
+        self.assertEqual(shown["title"], f"{patch['product']} on {patch['host']}")
+        follow.click()
+        page.wait_for_function("id => document.querySelector('#drawer.open #walk-patch')?.value === String(id)", arg=patch["patch_id"])
+        self.assertEqual(page.inner_text("#drawer-title"), patch["host"])
+        self.assertEqual(self.problems, [])
+
+    def test_printed_plan_lists_every_patch(self):
+        page = self.open("tool?s=planner&pct=10")
+        page.wait_for_function("() => ST.plan?.pct === 10 && document.querySelector('.print-plan')")
+        page.emulate_media(media="print")
+        self.assertEqual(page.locator(".print-plan tbody tr").count(), page.evaluate("() => ST.plan.n_selected"))
+        self.assertTrue(page.locator(".print-plan h1").is_visible())
+        self.assertFalse(page.locator("#chrome").is_visible())
+
+    def test_breach_replay_compares_before_and_after(self):
+        page = self.open("network")
+        page.locator(".breach-btn").click()
+        page.locator("[data-skip]").click()
+        page.wait_for_function("() => document.querySelector('.breach-phase')?.textContent === 'Comparison'")
+        before, after = (int(page.inner_text(f".breach-readout .{side} b")) for side in ("before", "after"))
+        self.assertLessEqual(after, before)
+        self.assertEqual(self.problems, [])
+
+    def test_terms_explain_themselves_and_theme_is_remembered(self):
+        page = self.open("roadmap")
+        self.settled(page, "roadmap")
+        term = page.locator("#view .gloss").first
+        term.focus()
+        page.wait_for_function("() => document.querySelector('#tt')?.style.opacity === '1'")
+        self.assertIn(term.inner_text(), page.inner_text("#tt"))
+        self.assertEqual(page.evaluate("() => document.documentElement.dataset.theme"), "light")
+        page.locator("#theme").click()
+        page.reload()
+        self.assertEqual(page.evaluate("() => document.documentElement.dataset.theme"), "dark")
+
+
+class RealOverviewTest(BrowserCase):
+    """The architecture is the real study's model, so it needs that study's Git LFS files."""
+    dataset = "real"
+
+    @classmethod
+    def setUpClass(cls):
+        for path in (REAL / "model.joblib", REAL / "scored_cves.parquet", REAL / "desc_embeddings.npy"):
+            if not path.exists() or path.stat().st_size < 256:
+                raise unittest.SkipTest(f"Real study artifact unavailable: {path.name}")
+        super().setUpClass()
+
+    def test_architecture_opens_step_by_step_around_one_exploited_cve(self):
+        page = self.open("intro")
+        page.wait_for_function("() => document.querySelectorAll('#s-arch.pinned .ac-step').length === 9")
+        for step in range(9):
+            page.evaluate("i => { const a = document.querySelector('#s-arch'), top = a.getBoundingClientRect().top + scrollY;"
+                          " scrollTo({ top: top + (i + .9) / 9 * (a.offsetHeight - innerHeight), behavior: 'instant' }) }", step)
+            page.wait_for_function("i => document.querySelector('.ac-step.on')?.dataset.i === String(i)", arg=step)
+        cve = page.inner_text(".ac-step[data-i='0'] b")
+        self.assertRegex(cve, r"^CVE-\d{4}-\d+$")
+        self.assertIn(cve, page.text_content(".node[data-k='plan']"), "the patch step must be about the same CVE")
+        self.assertIn("Label: added to CISA KEV", page.text_content(".node[data-k='cve']"))
+        self.assertEqual(self.problems, [])
+
+    def test_phones_and_reduced_motion_get_the_cards(self):
+        for options in ({"width": 390, "height": 844}, {"reduced_motion": "reduce"}):
+            with self.subTest(**options):
+                page = self.open("intro", **options)
+                page.wait_for_function("() => document.querySelectorAll('#s-arch.cards .ac-step').length === 9")
+                self.assertEqual(self.problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

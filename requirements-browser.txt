@@ -1,0 +1,2 @@
+# Browser tests only (tests/test_browser.py). They use Chrome or Edge if installed, or run: playwright install chromium
+playwright==1.66.1

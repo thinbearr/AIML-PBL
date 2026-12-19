@@ -24,9 +24,9 @@ PAGES.upload.render = async v => {
       <tr><td class="mono">upstream_host</td><td>real attack-graph upstream gateway host <span class="mut">(optional)</span></td></tr>
       <tr><td class="mono">service_group · mitigation</td><td>HA cluster pool; compensating controls (<span class="mono">waf</span>, <span class="mono">segmented</span>, <span class="mono">mfa</span>) <span class="mut">(optional)</span></td></tr></tbody></table></div></div>
       <div class="card"><h3>How CVEs are attached</h3><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0">
-        <li><b>Scanner findings</b> — the listed CVE ids, grouped into one patch per host and product.</li>
-        <li><b>Software with a version</b> — ${real ? "CVEs whose NVD version range contains that version." : "<span class='mut'>needs the real study; the synthetic data has no version ranges.</span>"}</li>
-        <li><b>Software without a version</b> — every open CVE of the product is <i>assumed</i> present; the report counts these separately.</li></ol>
+        <li><b>Scanner findings:</b> the listed CVE ids, grouped into one patch per host and product.</li>
+        <li><b>Software with a version:</b> ${real ? "CVEs whose NVD version range contains that version." : "<span class='mut'>needs the real study; the synthetic data has no version ranges.</span>"}</li>
+        <li><b>Software without a version:</b> every open CVE of the product is <i>assumed</i> present; the report counts these separately.</li></ol>
         <p class="small" style="color:var(--ink2);margin:10px 0 0">Patch benefit = criticality × exposure × P(at least one of its CVEs is exploited). A CVE shared by two products on a host is counted once${real ? "; IIS on Windows is patched by the Windows update" : ""}.</p>
         <p class="small mut" style="margin:10px 0 0">${real ? "Windows Server accepts os_build or kb alongside the edition. Hindsight uses CISA KEV. CVEs with less than 365 days of follow-up are marked not yet observable." : "Hindsight outcomes come from the synthetic KEV labels, so they are only meaningful for the synthetic network."}</p></div></div></div>
     <div id="up-result"></div>`;

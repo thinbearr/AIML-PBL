@@ -91,7 +91,7 @@ PAGES.impact.render = async (v, token) => {
     { name: "Our model", color: SCORER.model, pts: imp.pr.planner }, { name: "EPSS alone", color: SCORER.epss, pts: imp.pr.epss }, { name: "CVSS alone", color: SCORER.cvss, pts: imp.pr.cvss }] });
   const cal = mod.calibration, cmx = Math.max(...cal.map(r => Math.max(r.mean_predicted, r.observed_rate))), top = niceMax(cmx);
   LineChart($("#i-cal"), { height: 250, xlabel: "Chance the model predicted", ylabel: "How often it really happened", xmax: top, ymax: top, xfmt: x => nf(x * 100, 1) + "%", yfmt: y => nf(y * 100, 1) + "%", series: [
-    { name: "Perfectly honest", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [top, top]] }, { name: "Our model", color: SCORER.model, dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });
+    { name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [top, top]] }, { name: "Our model", color: SCORER.model, dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });
   const plain = f => { const m = /^(c|i|a)_(H|L|N)$/.exec(f); if (m) return `${{ H: "High", L: "Low", N: "No" }[m[2]]} ${{ c: "confidentiality", i: "integrity", a: "availability" }[m[1]]} impact`;
     if (f === "n_refs") return "Number of references"; if (f.startsWith("tf_")) return "Word: " + f.slice(3); if (f.startsWith("cwe_")) return "Weakness type CWE-" + f.slice(4); return f.replaceAll("_", " "); };
   BarChart($("#i-fi"), { fmt: x => nf(x, 3), rows: mod.importance.slice(0, 10).map(r => ({ label: plain(r.feature), value: r.importance, color: SCORER.model })) });

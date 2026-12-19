@@ -561,7 +561,8 @@ workspace, and kept 15 minutes after finishing. A job interrupted by a restart i
 
 Pass the `inventory_id` from `/api/meta` on inventory reads (query) and writes (JSON) to detect stale edits; `409`
 means someone else replaced the inventory. Tests: `python -m unittest discover -s tests -v` (HTTP integration in
-local and team mode, HTTPS with a generated certificate, importer and version unit tests).
+local and team mode, HTTPS with a generated certificate, importer and version unit tests). `tests/test_browser.py` opens every page in a real browser and checks the planner, patch
+panel, print view and breach replay; it needs `pip install -r requirements-browser.txt` and skips itself otherwise.
 
 ## What real-world use still needs
 
