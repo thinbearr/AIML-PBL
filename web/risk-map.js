@@ -115,7 +115,7 @@ function mountRiskMap(svg, hosts, onInspect) {
     }
   }
   layout();scrub(100);update(hosts);
-  return {rotate,scrub,select,update,marker:id=>entries.get(id)?.group,
+  return {rotate,scrub,select,update,destroy(){cancelAnimationFrame(pendingFrame);},marker:id=>entries.get(id)?.group,
     position:id=>{const e=entries.get(id);return e && e.group.style.display!=="none" ? [e.sx,e.sy] : null;},
     filter(tiers) {
       enabled.clear();tiers.forEach(t=>enabled.add(t));

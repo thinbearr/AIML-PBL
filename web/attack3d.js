@@ -42,9 +42,10 @@ export function mountTowers(stage, hosts, opts) {
   const hint = document.createElement("span");
   hint.className = "attack-3d-hint";
   hint.textContent = "Drag to orbit · click a tower to inspect";
+  const context = canvas.getContext("webgl2",{antialias:true,alpha:true});
+  if (!context) throw new Error("WebGL2 unavailable");
+  const renderer = new THREE.WebGLRenderer({canvas,context,antialias:true,alpha:true});
   stage.append(canvas, hint);
-
-  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(33, 850 / 418, .1, 200);
@@ -154,13 +155,12 @@ export function mountTowers(stage, hosts, opts) {
 
   /* breach sparks */
   const sparks = new THREE.InstancedMesh(new THREE.SphereGeometry(.07, 12, 8), new THREE.MeshBasicMaterial({color: 0xffffff}), hosts.length + 4);
-  const glow = new THREE.InstancedMesh(new THREE.SphereGeometry(.17, 12, 8), new THREE.MeshBasicMaterial({color: C.bad, transparent: true, opacity: .28, depthWrite: false}), hosts.length + 4);
-  sparks.count = glow.count = 0;
-  scene.add(sparks, glow);
-  themed.push([glow.material, "bad"], [ring.material, "ink"]);
+  sparks.count = 0;
+  scene.add(sparks);
+  themed.push([ring.material, "ink"]);
 
   /* camera orbit */
-  let yaw = -.5, pitch = .4, radius = 18, drag = null, idleSince = performance.now(), frame = 0, shown = false, onScreen = true;
+  let yaw = -.5, pitch = .4, radius = 18, drag = null, frame = 0, shown = false, onScreen = true, destroyed = false;
   const target = new THREE.Vector3(0, 2.3, 0);
   function placeCamera() {
     camera.position.set(target.x + radius * Math.cos(pitch) * Math.sin(yaw), target.y + radius * Math.sin(pitch), target.z + radius * Math.cos(pitch) * Math.cos(yaw));
@@ -173,11 +173,11 @@ export function mountTowers(stage, hosts, opts) {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     radius = width < 560 ? 22 : 18;
-    camera.updateProjectionMatrix();
+    camera.updateProjectionMatrix(); start();
   }
   const resizer = new ResizeObserver(resize);
   resizer.observe(stage);
-  const watcher = new IntersectionObserver(e => { onScreen = e[0].isIntersecting; start(); });
+  const watcher = new IntersectionObserver(e => { onScreen = e[0].isIntersecting; if (onScreen) start(); else {cancelAnimationFrame(frame);frame=0;} });
   watcher.observe(canvas);
 
   const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -194,12 +194,11 @@ export function mountTowers(stage, hosts, opts) {
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", e => {
-    idleSince = performance.now();
     if (drag?.id === e.pointerId) {
       drag.moved = Math.max(drag.moved, Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y));
       yaw = drag.yaw - (e.clientX - drag.x) * .008;
       pitch = Math.max(.12, Math.min(1.35, drag.pitch + (e.clientY - drag.y) * .006));
-      TT.hide();
+      TT.hide(); start();
       return;
     }
     if (e.pointerType !== "mouse") return;
@@ -222,34 +221,58 @@ export function mountTowers(stage, hosts, opts) {
     const turns = {ArrowLeft: [-.18, 0], ArrowRight: [.18, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1]}[e.key];
     if (!turns) return;
     e.preventDefault();
-    yaw += turns[0]; pitch = Math.max(.12, Math.min(1.35, pitch + turns[1])); idleSince = performance.now();
+    yaw += turns[0]; pitch = Math.max(.12, Math.min(1.35, pitch + turns[1])); start();
   });
 
   let last = performance.now();
-  function loop(now) {
-    frame = 0;
-    if (!canvas.isConnected) { destroy(); return; }
-    if (!shown || !onScreen || document.hidden) return;
-    const dt = Math.min(.05, (now - last) / 1000); last = now;
-    if (!reduced() && !drag && now - idleSince > 3500) yaw += dt * .09;
-    for (const s of state) s.height = reduced() ? s.target : s.height + (s.target - s.height) * Math.min(1, dt * 7);
+  function renderNow() {
+    if (destroyed || !shown || !onScreen || document.hidden) return;
     paint();
     const sel = byId.get(selected);
     ring.visible = Boolean(sel && visible(sel));
-    if (ring.visible) ring.position.copy(top(sel)).add(new THREE.Vector3(0, .02, 0));
+    if (ring.visible) ring.position.copy(top(sel)).add(new THREE.Vector3(0,.02,0));
     placeCamera();
-    renderer.render(scene, camera);
-    frame = requestAnimationFrame(loop);
+    renderer.render(scene,camera);
   }
-  function start() { if (!frame && shown && onScreen) { last = performance.now(); frame = requestAnimationFrame(loop); } }
-  document.addEventListener("visibilitychange", start);
-  const retheme = new MutationObserver(() => { readTheme(); for (const [material, key] of themed) material.color.copy(C[key]); });
-  retheme.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  function loop(now) {
+    frame=0;
+    if (!canvas.isConnected) { destroy(); return; }
+    if (!shown || !onScreen || document.hidden) return;
+    const dt = Math.min(.05,(now-last)/1000); last=now;
+    let moving=false;
+    for (const s of state) {
+      const difference=s.target-s.height;
+      if (Math.abs(difference)<.002 || reduced()) s.height=s.target;
+      else {s.height+=difference*Math.min(1,dt*10);moving=true;}
+    }
+    renderNow();
+    if (moving) frame=requestAnimationFrame(loop);
+  }
+  function start() {
+    if (!frame && shown && onScreen && !document.hidden && !destroyed) {
+      last=performance.now()-16;frame=requestAnimationFrame(loop);
+    }
+  }
+  document.addEventListener("visibilitychange",start);
+  const retheme = new MutationObserver(() => {
+    readTheme(); for (const [material,key] of themed) material.color.copy(C[key]); start();
+  });
+  retheme.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
   function destroy() {
-    cancelAnimationFrame(frame); frame = 0;
-    resizer.disconnect(); watcher.disconnect(); retheme.disconnect();
-    document.removeEventListener("visibilitychange", start);
-    renderer.dispose();
+    if (destroyed) return;
+    destroyed=true;cancelAnimationFrame(frame);frame=0;
+    resizer.disconnect();watcher.disconnect();retheme.disconnect();
+    document.removeEventListener("visibilitychange",start);
+    const geometries=new Set(), materials=new Set(), textures=new Set();
+    scene.traverse(object=>{
+      if (object.geometry) geometries.add(object.geometry);
+      for (const material of [].concat(object.material || [])) {
+        materials.add(material);if(material.map) textures.add(material.map);
+      }
+      if(object.isInstancedMesh) object.dispose();
+    });
+    geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
+    renderer.dispose(); renderer.forceContextLoss();canvas.remove();hint.remove();
   }
 
   targets(); rebuildLinks(); paint(); resize();
@@ -257,6 +280,7 @@ export function mountTowers(stage, hosts, opts) {
   /* breach replay renderer (same interface as the 2D overlay) */
   function frameBreach(run, t) {
     let n = 0;
+    breached.clear();
     for (const e of run.events) {
       if (t < e.t0) continue;
       const end = byId.get(e.to);
@@ -269,35 +293,68 @@ export function mountTowers(stage, hosts, opts) {
         v.lerpVectors(a, b, k); v.y += Math.sin(Math.PI * k) * .7;
         const size = f < 1 ? 1 : 1 - (t - e.t1) / .6;
         sc.setScalar(size);
-        sparks.setMatrixAt(n, m.compose(v, q, sc)); glow.setMatrixAt(n, m);
+        sparks.setMatrixAt(n, m.compose(v, q, sc));
         sparks.setColorAt(n, color.copy(f < 1 ? C.bad : C.good));
         n++;
       }
       if (e.ok && f >= 1) breached.add(e.to);
     }
-    sparks.count = glow.count = n;
-    sparks.instanceMatrix.needsUpdate = glow.instanceMatrix.needsUpdate = true;
+    sparks.count = n;
+    sparks.instanceMatrix.needsUpdate = true;
     if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true;
   }
 
+  let cameraRun=null, cameraPath=[];
+  function follow(run,t) {
+    if (cameraRun!==run) {
+      cameraRun=run;
+      const byEnd=new Map(run.events.map(e=>[e.to,e]));
+      let event=run.events.reduce((best,e)=>{
+        const height=byId.get(e.to)?.y ?? 0, prior=best ? byId.get(best.to)?.y ?? 0 : Infinity;
+        return height<prior || (height===prior && e.t1>(best?.t1||0)) ? e : best;
+      },null);
+      cameraPath=[];
+      const seen=new Set();
+      while(event&&!seen.has(event.to)) {seen.add(event.to);cameraPath.unshift(event);event=byEnd.get(event.from);}
+    }
+    if (!cameraPath.length) return;
+    const overview=new THREE.Vector3(0,2.3,0);
+    const step=cameraPath.find(e=>t<e.t1)||cameraPath.at(-1);
+    const end=byId.get(step.to), from=byId.get(step.from);
+    if(!end) return;
+    const focus=top(end), origin=from?top(from):new THREE.Vector3(end.x,end.y+1.5,end.z);
+    const progress=Math.max(0,Math.min(1,(t-step.t0)/(step.t1-step.t0)));
+    const ease=progress*progress*(3-2*progress);
+    target.lerpVectors(origin,focus,reduced()?1:ease);
+    const ending=Math.max(0,Math.min(1,(t-(run.end-.55))/.55));
+    target.lerp(overview,ending);radius=10+8*ending;pitch=.36+.04*ending;
+    yaw=-.65+.2*(end.x/W);
+  }
+  function cinematicFrame(run,t) {
+    cancelAnimationFrame(frame);frame=0;
+    for (const s of state) s.height=s.target;
+    frameBreach(run,t);
+    follow(run,t);
+    renderNow();
+  }
   return {
-    canvas,
+    canvas, destroy,
     show(on) {
       shown = on;
       canvas.style.display = hint.style.display = on ? "" : "none";
-      if (on) { resize(); start(); canvas.focus({preventScroll: true}); } else TT.hide();
+      if (on) { resize(); start(); } else {cancelAnimationFrame(frame);frame=0;TT.hide();}
     },
-    rotate(angle) { yaw += angle; idleSince = performance.now(); },
-    scrub(value) { wipe = value; targets(); },
-    select(id) { selected = id; rebuildFocus(); },
-    update(next) { for (const h of next) { const s = byId.get(h.i); if (s) s.h = h; } targets(); },
+    rotate(angle) { yaw += angle; start(); },
+    scrub(value) { wipe = value; targets(); start(); },
+    select(id) { selected = id; rebuildFocus(); start(); },
+    update(next) { for (const h of next) { const s = byId.get(h.i); if (s) s.h = h; } targets(); start(); },
     filter(next) {
       tiers = new Set(next);
       for (const [id, group] of plates) group.visible = tiers.has(id);
-      rebuildLinks();
+      rebuildLinks();start();
     },
-    frame: frameBreach,
-    settle(run) { breached.clear(); for (const id of run.reached) breached.add(id); sparks.count = glow.count = 0; },
-    clearBreach() { breached.clear(); sparks.count = glow.count = 0; }
+    frame: cinematicFrame,
+    settle(run) { cinematicFrame(run,run.end); },
+    clearBreach() { breached.clear(); sparks.count=0; target.set(0,2.3,0); radius=18; start(); }
   };
 }

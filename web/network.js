@@ -25,7 +25,7 @@ PAGES.network.render = async (view, token) => {
       <div id="n-panel" class="host-strip"></div>
     </section>
     <div class="grid g2 mt"><section class="card"><h3>Reading the atlas</h3><p>Each marker is one host. Its size indicates criticality. The outer shelf holds internet-facing hosts, the middle shelf holds DMZ hosts, and the raised centre holds internal hosts. The same colour scale applies before and after patching.</p><p class="caption">Drag the divider control to reveal the solved plan from the left. Hosts stay in place while their risk changes.</p></section>
-    <section class="card"><h3>How the plan values a patch</h3><div class="formula">Host–CVE risk = probability × impact × criticality × exposure weight</div><p>A patch covers the open CVEs for one product on one host. Its benefit is the sum of their risks. Inspect a host to follow a patch through the calculation.</p></section></div>`;
+    <section class="card"><h3>How the plan values a patch</h3><div class="formula">Host–CVE risk = probability × impact × criticality × exposure weight</div><p>A patch covers the open CVEs for one product on one host. Its benefit combines their exploitation probabilities and impacts, weighted by host criticality and exposure. Inspect a host to follow a patch through the calculation.</p></section></div>`;
   const root=view.querySelector(".lab"), find=s=>root.querySelector(s);
   const slider=find("#live-budget"), picker=find("#n-host"), status=find("#budget-change");
   const map=withAttackViews(mountRiskMap(find("#n-svg"),plan.hosts,(h,marker)=>inspect(h,marker)),root,plan.hosts,(h,marker)=>inspect(h,marker));
@@ -101,10 +101,12 @@ PAGES.network.render = async (view, token) => {
   selected=plan.hosts.find(h=>h.host===query.get("host"));
   filters();totals();
   status.textContent="Change the budget to see which hosts gain coverage.";
-  if(selected && selected.host===query.get("host") && query.has("patch")) requestAnimationFrame(()=>{
+  if(selected && selected.host===query.get("host") && query.has("patch")) requestAnimationFrame(async()=>{
     if(!live()) return;
-    const origin=map.marker(selected.i);origin.scrollIntoView({block:"center"});
-    inspect(selected,origin,Number(query.get("patch")));
+    const origin=map.marker(selected.i);origin?.scrollIntoView({block:"center"});
+    const host=selected, patchId=Number(query.get("patch"));
+    await followSelection(host.host,patchId,origin);
+    if(live() && selected===host) inspect(host,origin,patchId);
   });
 };
 

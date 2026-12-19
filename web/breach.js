@@ -82,100 +82,139 @@ const Breach = (() => {
 function withAttackViews(map, root, hosts, onInspect) {
   const svg = root.querySelector("#n-svg"), tools = root.querySelector(".map-tools");
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let current = hosts, mode = "2d", view3d = null, loading = null, wipe = 100, tiers = null, selected = null, run = null;
-  const overlay = Breach.overlay2D(svg, map);
-
-  const stage = document.createElement("div");
-  stage.className = "map-stage";
-  svg.before(stage); stage.append(svg);
-  const readout = document.createElement("div");
-  readout.className = "breach-readout"; readout.setAttribute("role", "status");
-  readout.innerHTML = `<span>Breach replay: press <b style="font-size:1rem">Simulate breach</b> to send an attacker in from the internet tier, once before patching and once after the plan.</span>`;
-  root.querySelector(".map-key").before(readout);
-  tools.insertAdjacentHTML("beforeend", `<div class="fx-map-actions">
+  let current=hosts, mode="2d", view3d=null, loading=null, wipe=100, tiers=null, selected=null;
+  let replay=null, frame=0, visible=true, disposed=false, modeRevision=0, autoTimer=0;
+  const overlay=Breach.overlay2D(svg,map);
+  const stage=document.createElement("div");
+  stage.className="map-stage";svg.before(stage);stage.append(svg);
+  const transport=document.createElement("div");
+  transport.className="breach-transport";transport.hidden=true;
+  transport.innerHTML=`<button class="btn ghost sm" type="button" data-play>Play</button><label for="breach-scrub">Replay progress</label><input type="range" id="breach-scrub" min="0" max="1000" value="0" aria-label="Breach replay progress"><button class="btn ghost sm" type="button" data-skip>Skip to comparison</button>`;
+  const readout=document.createElement("div");readout.className="breach-readout";
+  readout.innerHTML='<span>See how an illustrative attack spreads through the current inventory before and after the selected patches.</span>';
+  const note=document.createElement("p");note.className="breach-note";
+  note.textContent="Illustrative replay. Each step uses a fixed draw and the host’s modelled risk. Both runs use the same draws.";
+  root.querySelector(".map-key").before(transport,readout,note);
+  tools.insertAdjacentHTML("beforeend",`<div class="fx-map-actions">
     <div class="seg" role="group" aria-label="Map view"><button type="button" data-view="2d" aria-pressed="true">Atlas</button><button type="button" data-view="3d" aria-pressed="false">3D towers</button></div>
     <button type="button" class="btn sm breach-btn">Simulate breach</button></div>`);
-  const viewButtons = tools.querySelectorAll("[data-view]"), breachButton = tools.querySelector(".breach-btn");
-  const wipeInput = root.querySelector("#risk-wipe");
-  const setWipe = value => { wipeInput.value = value; wipeInput.dispatchEvent(new Event("input")); };
+  const viewButtons=tools.querySelectorAll("[data-view]"), breachButton=tools.querySelector(".breach-btn");
+  const play=transport.querySelector("[data-play]"), skip=transport.querySelector("[data-skip]"), scrub=transport.querySelector("input");
+  const wipeInput=root.querySelector("#risk-wipe");
+  const setWipe=value=>{if(+wipeInput.value!==value){wipeInput.value=value;wipeInput.dispatchEvent(new Event("input"));}};
+  const watch=new IntersectionObserver(entries=>{
+    visible=entries[0].isIntersecting;
+    if(visible) schedule();else{cancelAnimationFrame(frame);frame=0;}
+  });watch.observe(stage);
+  function visibilityChange(){if(document.hidden){cancelAnimationFrame(frame);frame=0;}else schedule();}
+  document.addEventListener("visibilitychange",visibilityChange);
 
   async function show3D() {
-    if (!loading) loading = import("/attack3d.js").then(m => {
-      view3d = m.mountTowers(stage, current, {onInspect, wipe, tiers, selected});
+    if(!loading) loading=import("/attack3d.js").then(m=>{
+      if(disposed || !stage.isConnected) return null;
+      view3d=m.mountTowers(stage,current,{onInspect,wipe,tiers,selected});
       return view3d;
-    }).catch(error => { loading = null; throw error; });
+    }).catch(error=>{loading=null;throw error;});
     return loading;
   }
   async function setMode(next) {
-    if (next === mode) return;
-    cancel();
-    viewButtons.forEach(b => b.setAttribute("aria-pressed", b.dataset.view === next));
-    if (next === "3d") {
-      try { await show3D(); } catch (error) { console.error(error); toast("3D view could not start: " + error.message); viewButtons.forEach(b => b.setAttribute("aria-pressed", b.dataset.view === "2d")); return; }
-      if (!stage.isConnected) return;
-      svg.style.display = "none"; view3d.show(true);
-    } else { view3d?.show(false); svg.style.display = ""; }
-    mode = next;
+    const ticket=++modeRevision;
+    if(next===mode){viewButtons.forEach(b=>press(b,b.dataset.view===mode));return;}
+    if(next==="3d") {
+      try {
+        viewButtons[1].disabled=true;
+        const scene=await show3D();
+        if(!scene || disposed || ticket!==modeRevision)return;
+        svg.style.display="none";scene.show(true);
+      } catch(error) {
+        if(!disposed && ticket===modeRevision) toast("3D unavailable. The atlas is still available.");
+        return;
+      } finally {viewButtons[1].disabled=false;}
+    }else{view3d?.show(false);svg.style.display="";}
+    mode=next;viewButtons.forEach(b=>press(b,b.dataset.view===mode));
+    if(replay){replay.phase=null;drawReplay();}
   }
-  viewButtons.forEach(b => b.onclick = () => setMode(b.dataset.view));
+  viewButtons.forEach(b=>b.onclick=()=>setMode(b.dataset.view));
 
-  function cancel() {
-    if (!run) return;
-    cancelAnimationFrame(run.frame); clearTimeout(run.timer);
-    run = null; overlay.clear(); view3d?.clearBreach();
-    breachButton.disabled = false;
+  function stop() {
+    cancelAnimationFrame(frame);frame=0;
+    if(replay)replay.playing=false;
+    play.textContent="Play";
   }
-  function play(sim) {
-    return new Promise(resolve => {
-      const renderer = mode === "3d" ? view3d : overlay;
-      if (reduced()) { renderer.settle(sim); resolve(); return; }
-      const start = performance.now(), speed = 1.6;   // 1.6 simulated units per second
-      const tick = now => {
-        if (!run || !stage.isConnected) return;
-        const t = (now - start) / 1000 * speed;
-        renderer.frame(sim, t);
-        if (t < sim.end) run.frame = requestAnimationFrame(tick); else resolve();
-      };
-      run.frame = requestAnimationFrame(tick);
-    });
+  function clear() {
+    stop();replay=null;transport.hidden=true;overlay.clear();view3d?.clearBreach();
+    readout.innerHTML='<span>See how an illustrative attack spreads through the current inventory before and after the selected patches.</span>';
   }
-  const wait = ms => new Promise(r => { if (run) run.timer = setTimeout(r, reduced() ? 0 : ms); });
-  async function breach() {
-    cancel();
-    const token = run = {frame: 0, timer: 0};
-    breachButton.disabled = true;
-    const before = Breach.simulate(current, "before"), after = Breach.simulate(current, "after");
-    const total = current.length;
-    readout.innerHTML = `<span class="before">Before patching <b>…</b></span>`;
-    setWipe(0);
-    await play(before);
-    if (run !== token) return;
-    readout.innerHTML = `<span class="before">Before patching <b>${before.reached.size}</b>hosts reached</span><span class="after">After plan <b>…</b></span>`;
-    await wait(900);
-    if (run !== token) return;
-    overlay.clear(); view3d?.clearBreach();
-    setWipe(100);
-    await play(after);
-    if (run !== token) return;
-    const drop = before.reached.size ? 100 * (1 - after.reached.size / before.reached.size) : 0;
-    readout.innerHTML = `<span class="before">Before patching <b>${before.reached.size}</b>of ${total} hosts reached</span>
-      <span class="after">After plan <b>${after.reached.size}</b>hosts reached (${nf(drop, 0)}% fewer)</span>
-      <small>Illustrative replay. Each step succeeds with a chance that rises with the host's modelled risk. Both runs use the same random draws, so only the patch plan differs.</small>`;
-    window.FX?.stamp(readout, drop >= 40 ? "Contained" : drop > 0 ? "Slowed" : "Exposed", drop >= 40 ? "good" : "bad");
-    breachButton.disabled = false;
-    breachButton.textContent = "Replay breach";
-    run = null;
+  function drawReplay() {
+    if(!replay || disposed)return;
+    const {before,after,time,duration}=replay, beforeEnd=before.end+.65;
+    const phase=time<beforeEnd?"before":"after", sim=phase==="before"?before:after;
+    const t=Math.min(sim.end,phase==="before"?time:time-beforeEnd);
+    const renderer=mode==="3d"?view3d:overlay;
+    if(phase!==replay.phase || t<replay.lastTime){
+      overlay.clear();view3d?.clearBreach();
+      replay.phase=phase;setWipe(phase==="before"?0:100);
+    }
+    if(t>=sim.end)renderer.settle(sim);else renderer.frame(sim,t);
+    replay.lastTime=t;
+    scrub.value=Math.round(time/duration*1000);
+    const finished=time>=duration;
+    scrub.setAttribute("aria-valuetext",finished?"Before and after comparison":`${phase} patching, ${Math.round(t/sim.end*100)}% complete`);
+    const count=sim.events.filter(e=>e.ok&&e.t1<=t).length;
+    const active=sim.events.filter(e=>e.t0<=t&&t<e.t1).at(-1);
+    const tier=active?current.find(h=>h.i===active.to)?.exposure:null;
+    const stageName=tier==="dmz"?"DMZ":tier==="internet"?"Internet":tier==="internal"?"Internal":"";
+    const label=finished?"Comparison":`${phase==="before"?"Before patching":"After plan"}${stageName?" · "+stageName:""}`;
+    const beforeCount=phase==="before"?count:before.reached.size,afterCount=phase==="after"?count:0;
+    const content=`<span class="breach-phase">${label}</span><span class="before">Before patching <b>${beforeCount}</b> of ${current.length} hosts reached</span><span class="after">After plan <b>${phase==="before"?"—":afterCount}</b> hosts reached</span>`;
+    if(readout.dataset.content!==content){readout.dataset.content=content;readout.innerHTML=content;}
+    if(finished){stop();breachButton.textContent="Replay breach";}
   }
-  breachButton.onclick = breach;
-  if (new URLSearchParams(location.hash.split("?")[1]).has("breach"))
-    requestAnimationFrame(() => { stage.scrollIntoView({block: "center", behavior: reduced() ? "auto" : "smooth"}); setTimeout(breach, reduced() ? 0 : 500); });
-
+  function tick(now) {
+    frame=0;
+    if(!replay?.playing||disposed||document.hidden||!visible)return;
+    const elapsed=Math.min(.05,(now-replay.lastTick)/1000);
+    replay.lastTick=now;replay.time=Math.min(replay.duration,replay.time+elapsed*1.25);
+    drawReplay();if(replay.playing)schedule(false);
+  }
+  function schedule(reset=true) {
+    if(frame||!replay?.playing||disposed||document.hidden||!visible)return;
+    if(reset)replay.lastTick=performance.now();
+    frame=requestAnimationFrame(tick);
+  }
+  function start() {
+    if(!replay)return;
+    if(replay.time>=replay.duration){replay.time=0;replay.phase=null;}
+    replay.playing=true;play.textContent="Pause";
+    drawReplay();schedule();
+  }
+  function breach() {
+    clear();
+    const before=Breach.simulate(current,"before"),after=Breach.simulate(current,"after");
+    replay={before,after,duration:before.end+.65+after.end,time:0,phase:null,lastTime:0,playing:false};
+    transport.hidden=false;
+    if(reduced()){replay.time=replay.duration;drawReplay();}
+    else start();
+  }
+  breachButton.onclick=breach;
+  play.onclick=()=>replay?.playing?stop():start();
+  skip.onclick=()=>{if(replay){stop();replay.time=replay.duration;drawReplay();}};
+  scrub.oninput=()=>{if(replay){stop();replay.time=replay.duration*Number(scrub.value)/1000;drawReplay();}};
+  if(new URLSearchParams(location.hash.split("?")[1]).has("breach")){
+    requestAnimationFrame(()=>{if(disposed)return;stage.scrollIntoView({block:"center",behavior:reduced()?"instant":"smooth"});autoTimer=setTimeout(breach,300);});
+  }
+  function destroy() {
+    disposed=true;modeRevision++;clearTimeout(autoTimer);stop();watch.disconnect();
+    document.removeEventListener("visibilitychange",visibilityChange);
+    view3d?.destroy();overlay.destroy();map.destroy?.();
+  }
+  onPageLeave(destroy);
   return {
-    rotate(angle) { mode === "3d" ? view3d?.rotate(angle) : map.rotate(angle); },
-    scrub(value) { wipe = value; map.scrub(value); view3d?.scrub(value); },
-    select(id) { selected = id; map.select(id); view3d?.select(id); },
-    update(next, added) { cancel(); current = next; map.update(next, added); view3d?.update(next, added); },
-    marker(id) { return mode === "3d" && view3d ? view3d.canvas : map.marker(id); },
-    filter(next) { tiers = new Set(next); map.filter(next); view3d?.filter(tiers); }
+    rotate(angle){mode==="3d"?view3d?.rotate(angle):map.rotate(angle);},
+    scrub(value){wipe=value;map.scrub(value);view3d?.scrub(value);},
+    select(id){selected=id;map.select(id);view3d?.select(id);},
+    update(next,added){clear();current=next;map.update(next,added);view3d?.update(next);},
+    marker(id){return mode==="3d"&&view3d?view3d.canvas:map.marker(id);},
+    filter(next){tiers=new Set(next);map.filter(next);view3d?.filter(tiers);if(replay){replay.phase=null;drawReplay();}}
   };
 }

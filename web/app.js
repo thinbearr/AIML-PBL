@@ -347,6 +347,12 @@ function openInventoryModal() {
 
 /* ---------- router ---------- */
 let _routeToken = 0;
+const pageDisposers = new Set();
+function onPageLeave(dispose) { pageDisposers.add(dispose); return () => pageDisposers.delete(dispose); }
+function leavePage() {
+  for (const dispose of pageDisposers) dispose();
+  pageDisposers.clear();
+}
 async function route(force) {
   if (!ST.meta) return;
   const id = (location.hash.replace(/^#\//, "") || "intro").split("?")[0];
@@ -371,6 +377,7 @@ async function route(force) {
   let rendered;
   // Replace immediately so navigation remains responsive while the page loads.
   const draw = () => {
+    leavePage();
     window.Story?.leave();
     document.querySelector(".print-plan")?.remove();
     document.body.classList.toggle("is-story", page.id === "intro");

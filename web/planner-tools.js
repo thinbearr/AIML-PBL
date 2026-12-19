@@ -66,3 +66,21 @@ function animatePlanMotion(root, before) {
     }
   }
 }
+
+let selectionTravel;
+function rememberSelection(host, patchId, element) {
+  selectionTravel = {host,patchId,rect:element.getBoundingClientRect(),text:element.textContent};
+}
+async function followSelection(host, patchId, marker) {
+  const travel = selectionTravel; selectionTravel = null;
+  if (!travel || travel.host!==host || travel.patchId!==patchId || !marker || Motion.reduced()) return;
+  const target = marker.getBoundingClientRect();
+  if (!target.width || !target.height) return;
+  const label = document.createElement("span");
+  label.className="selection-flight"; label.textContent=travel.text; label.setAttribute("aria-hidden","true");
+  label.style.left=travel.rect.left+"px"; label.style.top=travel.rect.top+"px";
+  document.body.append(label);
+  const toX=target.left+target.width/2-travel.rect.left, toY=target.top+target.height/2-travel.rect.top;
+  const animation=label.animate([{transform:"none",opacity:1},{transform:`translate(${toX}px,${toY}px) scale(.15)`,opacity:.25}],{duration:420,easing:"cubic-bezier(.2,.8,.2,1)"});
+  try { await animation.finished; } catch {} finally { label.remove(); }
+}

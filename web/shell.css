@@ -277,3 +277,12 @@ button.opt.on{box-shadow:inset 3px 0 var(--acc);background:var(--acc-soft)}
 .leaving-patch{position:fixed;z-index:35;pointer-events:none;table-layout:fixed;background:var(--surface);color:var(--ink2);border:1px solid var(--line2);overflow:hidden}
 .leaving-patch td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hb svg rect{transform-box:fill-box;transform-origin:left center}
+
+.selection-flight{position:fixed;z-index:60;max-width:260px;padding:8px 12px;border:1px solid var(--acc);border-radius:8px;background:var(--surface);color:var(--acc);font-weight:500;pointer-events:none;transform-origin:top left}
+
+.breach-transport{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 16px;border-top:1px solid var(--map-line)}
+.breach-transport[hidden]{display:none}
+.breach-transport input{flex:1 1 100px;width:auto;min-width:70px}
+.breach-transport label{font-size:13px}
+.breach-phase{flex-basis:100%;font-weight:500;color:var(--map-ink)}
+.breach-note{padding:0 16px 12px;margin:0;color:var(--map-ink2);font-size:13px}

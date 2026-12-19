@@ -21,6 +21,7 @@ PAGES.planner.render = async v => {
   let budgetGesture = false, printSettings = null;
   let seq = 0, filter = "", request, refreshTimer, previousComparison = null, lastPlan = null;
   const tableState = {}, status = $("#pl-status",v);
+  onPageLeave(() => {request?.abort();clearTimeout(refreshTimer);++seq;});
   let exps = new Set(["internet", "dmz", "internal"]);
   const rerender = () => { if (ST.plan) drawMain(); if (ST.strategies) drawCompare(); };
   const refresh = async () => {
@@ -155,7 +156,7 @@ PAGES.planner.render = async v => {
     const p = d.patch;
     if (!pending.isConnected || !$("#drawer").classList.contains("open")) return;
     const path = plannerLink("network",{...printSettings,hindsight:Number(printSettings.hindsight),host:r.host,patch:r.patch_id});
-    drawerBody.innerHTML = `<a class="btn ghost" href="${esc(path)}">Follow this patch on the map</a>
+    drawerBody.innerHTML = `<a class="btn ghost" data-follow-patch href="${esc(path)}">Follow this patch on the map</a>
       <p class="callout mt">${STRAT[plan.strategy].name} selected this patch in the ${nf(plan.pct)}% budget plan. It covers ${d.n_total_cves} CVEs for ${nf(p.cost,1)} hours, with ${nf(r.ratio,2)} units of modelled benefit per hour.</p>
       ${d.requires ? `<p class="callout mt">${ic("lock", 15)} <b>Prerequisite:</b> patch #${d.requires.patch_id} (${esc(d.requires.product)}) must also be in the plan; with dependencies on, the planner never selects this patch without it.</p>` : ""}
       ${r.mitigation || r.service_group ? `<p class="small mut mt">${r.mitigation ? `Mitigation in place: <b>${esc(r.mitigation)}</b>` : ""}${r.mitigation && r.service_group ? " · " : ""}${r.service_group ? `service group <b>${esc(r.service_group)}</b>` : ""}</p>` : ""}
@@ -165,6 +166,9 @@ PAGES.planner.render = async v => {
         fig({ kind: "ref", label: "Software type", value: esc(p.ptype || "–"), sub: `exposure ${esc(p.exposure)} · criticality ${p.criticality}`, note: "" })], "tight")}</div>
       <div class="formula" style="font-size:15px">benefit = <em>${p.criticality}</em> × <em>${ST.meta.weights[p.exposure]}</em> × (1 − Π(1 − p_exploit × impact))<br>= <b>${nf(d.formula.benefit ?? d.formula.sum_risk, 2)}</b>: the chance at least one of ${d.n_total_cves} CVEs is exploited (mean p ${nf(d.formula.p_mean, 3)})<br>cost = ${nf(p.cost, 1)} h = effort${d.formula.base_hours != null ? ` ${nf(d.formula.base_hours, 1)} h` : ""} + downtime penalty${d.formula.downtime_penalty != null ? ` ${nf(d.formula.downtime_penalty, 1)}` : ""} × downtime ${nf(p.downtime ?? 0, 1)} h × criticality ${p.criticality}${d.formula.aggregation ? `<br><span class="mut">rule: ${esc(d.formula.aggregation)}</span>` : ""}</div>
       <h3 class="mt">Highest-risk CVEs removed</h3><div class="tw" style="max-height:340px"><table><thead><tr><th>CVE</th><th class="num">p</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">risk</th>${ST.hindsight ? "<th>KEV later</th>" : ""}</tr></thead><tbody>${d.cves.map(c => `<tr><td class="mono small">${c.cve_id}</td><td class="num"><b>${nf(c.p_exploit, 2)}</b></td><td class="num">${nf(c.cvss, 1)}</td><td class="num">${nf(c.epss, 2)}</td><td class="num">${nf(c.risk, 2)}</td>${ST.hindsight ? `<td>${c.kev_later == null ? "Not yet observable" : c.kev_later ? '<span class="tag bad">yes</span>' : '<span class="mut">–</span>'}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+    drawerBody.querySelector("[data-follow-patch]").onclick = () => {
+      rememberSelection(r.host,r.patch_id,$("#drawer-title"));
+    };
   };
   const changed = (deferred = false) => {
     ++seq;
