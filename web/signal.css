@@ -53,7 +53,7 @@ h2.display{font-size:clamp(32px,3.6vw,48px);line-height:1.1;letter-spacing:-.02e
 .reveal.in{opacity:1;transform:none}
 
 /* 0 · hero: the 2024 test CVEs sort themselves into the model's ranking as you scroll */
-.hero{height:210vh;position:relative}
+.hero{height:300vh;position:relative}
 .hero-stage{position:sticky;top:0;height:100vh;overflow:hidden;display:grid;align-items:center;padding:56px clamp(16px,5vw,80px) 0}
 #hero-canvas{position:absolute;inset:0;width:100%;height:100%}
 .hero-copy{position:relative;max-width:min(720px,52vw);transform:translateY(calc(var(--hp,0) * -48px));opacity:calc(1 - var(--hp,0) * 1.8)}
@@ -73,108 +73,78 @@ h2.display{font-size:clamp(32px,3.6vw,48px);line-height:1.1;letter-spacing:-.02e
   opacity:clamp(0,calc(var(--hp,0) * 2.4 - 1.4),1);transform:translateY(calc((1 - var(--hp,0)) * 12px))}
 .hero-caption b{color:var(--kev);font-weight:500}
 
-/* 1 · architecture board (pinned) */
-.arch{position:relative}
-.arch-stage{position:sticky;top:0;height:100vh;display:grid;gap:24px 4vw;padding:80px clamp(16px,4vw,64px) 32px;
-  grid-template-columns:minmax(300px,34%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"rail rail" "copy bay"}
-.arch-rail{grid-area:rail;position:relative;height:88px}
-.wires{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.wire-base{fill:none;stroke:var(--line2);stroke-width:1.5;vector-effect:non-scaling-stroke}
-.wire-lit{fill:none;stroke:var(--sig);stroke-width:1.5;vector-effect:non-scaling-stroke}
-.chips{position:relative;display:flex;justify-content:space-between;margin:0;padding:0;list-style:none;height:100%;align-items:center}
-.chip{position:relative;display:grid;justify-items:center;gap:8px;width:120px;text-align:center;cursor:pointer;background:none;border:0;color:inherit;font:inherit;padding:0}
-.chip-node{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--panel);border:1px solid var(--line2);font:500 12px/1 var(--mono);color:var(--mut);
-  transition:background-color .3s var(--ease),border-color .3s var(--ease),color .3s var(--ease)}
-.chip-name{font:400 13px/1.2 var(--sans);color:var(--mut);transition:color .3s var(--ease)}
-.chip:hover .chip-node{border-color:var(--ink2)}
-.chip.done .chip-node{color:var(--ink);border-color:var(--line2);background:var(--raised)}
-.chip.done .chip-name{color:var(--ink2)}
-.chip.on .chip-node{background:var(--sig);border-color:var(--sig);color:var(--on-sig)}
-.chip.on .chip-name{color:var(--ink)}
+/* 1 · the model architecture (pinned): the camera travels the real pipeline and each block opens as it arrives */
+.arch{position:relative;height:1530vh}
+.arch-stage{position:sticky;top:0;height:100vh;display:grid;grid-template-columns:minmax(300px,30%) minmax(0,1fr);gap:0 3vw;
+  padding:80px clamp(16px,4vw,64px) 32px;overflow:hidden}
+.arch-left{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:24px;min-height:0}
+.arch-copy{display:grid;align-items:center;min-height:0}
+.ac-step{grid-area:1/1;opacity:0;transform:translateY(12px);transition:opacity .4s var(--ease),transform .4s var(--ease);pointer-events:none}
+.ac-step.on{opacity:1;transform:none;pointer-events:auto;transition-delay:.08s}
+.ac-n{margin:0;font:400 12px/1 var(--mono);color:var(--mut);font-variant-numeric:tabular-nums}
+.ac-step h3{margin:12px 0 0;font:500 clamp(26px,2.4vw,38px)/1.1 var(--sans);letter-spacing:-.02em;text-wrap:balance}
+.ac-step p{margin:16px 0 0;color:var(--ink2);max-width:44ch}
+.ac-step p b{color:var(--ink);font-weight:500}
+.ac-step .rule{margin-top:20px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:400 13px/1.55 var(--mono);color:var(--ink2)}
+.ac-link{color:var(--sig);text-decoration:none}
+.ac-link:hover{text-decoration:underline}
+.arch-index{display:flex;flex-wrap:wrap;gap:4px}
+.arch-index button{width:36px;height:32px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--mut);font:400 12px/1 var(--mono);cursor:pointer;
+  transition:background-color .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease)}
+.arch-index button:hover{color:var(--ink);border-color:var(--ink2)}
+.arch-index button.on{background:var(--sig);border-color:var(--sig);color:var(--on-sig)}
+.arch-view{position:relative;min-height:0;border:1px solid var(--line);border-radius:16px;background:var(--deep);overflow:hidden}
+#arch-svg{position:absolute;inset:0;width:100%;height:100%}
 
-.steps,.step{display:contents}
-.step-copy{grid-area:copy;align-self:center;opacity:0;transform:translateY(12px);transition:opacity .4s var(--ease),transform .4s var(--ease);pointer-events:none}
-.step.on .step-copy{opacity:1;transform:none;pointer-events:auto;transition-delay:.12s}
-.step-copy .kicker{margin-bottom:12px}
-.step-copy h3{margin:0;font:500 clamp(28px,2.6vw,40px)/1.1 var(--sans);letter-spacing:-.02em;text-wrap:balance}
-.step-copy p{margin:16px 0 0;color:var(--ink2);max-width:46ch}
-.step-copy .rule{margin-top:20px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:400 13px/1.55 var(--mono);color:var(--ink2)}
-.step-copy .rule b{color:var(--ink);font-weight:500}
-
-/* the bay: each module's panel opens downward from the rail as its step begins */
-.step-panel{grid-area:bay;position:relative;min-height:0;max-height:100%;align-self:center;overflow-y:auto;scrollbar-width:thin;
-  border:1px solid var(--line2);border-radius:16px;padding:24px;background:var(--panel);
-  clip-path:inset(0 0 100% 0 round 16px);transition:clip-path .6s var(--ease)}
-.step.on .step-panel{clip-path:inset(0 0 0 0 round 16px)}
-.pi{opacity:0;transform:translateY(8px);transition:opacity .4s var(--ease),transform .4s var(--ease)}
-.step.on .pi{opacity:1;transform:none;transition-delay:calc(.3s + min(var(--i,0),5) * 50ms)}
-.panel-grid{display:grid;gap:12px;grid-template-columns:repeat(12,minmax(0,1fr));align-content:start}
-.span-12{grid-column:span 12}.span-8{grid-column:span 8}.span-7{grid-column:span 7}.span-6{grid-column:span 6}.span-5{grid-column:span 5}.span-4{grid-column:span 4}
-.cell{border:1px solid var(--line);border-radius:8px;padding:16px;background:var(--bg);min-width:0}
-.cell h4{margin:0 0 12px;font:400 12px/1.4 var(--mono);color:var(--mut)}
-.big{font:500 clamp(28px,2.4vw,36px)/1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.big small{font-size:14px;font-weight:400;color:var(--ink2);letter-spacing:0;margin-left:8px}
-.sub{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--ink2)}
-.sig{color:var(--sig)} .kev{color:var(--kev)}
-
-/* sources */
-.src{display:flex;flex-direction:column;gap:8px;position:relative;overflow:hidden}
-.src::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--c,var(--bar));transform-origin:0 50%;transform:scaleX(var(--sp,0))}
-.src .tag{font:500 12px/1 var(--mono);color:var(--c2,var(--ink2))}
-/* time split */
-.timeline{display:flex;height:40px;border-radius:6px;overflow:hidden;gap:2px;margin-top:4px}
-.timeline>div{position:relative;flex:var(--n) 1 0;display:flex;align-items:center;padding:0 12px;font:500 12px/1.2 var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;
-  transform-origin:0 50%;transform:scaleX(clamp(0,calc(var(--sp,0) * 3 - var(--k) * .7),1))}
-.tl-train{background:#2a3040} .tl-val{background:#3a4152} .tl-test{background:var(--sig);color:var(--on-sig)!important}
-/* features: tags appear in order */
-.tags{display:flex;flex-wrap:wrap;gap:8px}
-.ftag{padding:8px 12px;border:1px solid var(--line2);border-radius:6px;font:400 12px/1 var(--mono);color:var(--ink);background:var(--panel);
-  opacity:clamp(0,calc(var(--sp,0) * 3 - var(--k) * .2),1);transform:translateY(calc((1 - clamp(0,calc(var(--sp,0) * 3 - var(--k) * .2),1)) * 8px))}
-.ftag.no{color:var(--mut);text-decoration:line-through;text-decoration-thickness:1px;background:none}
-/* bars */
-.bars{display:grid;gap:8px}
-.brow{display:grid;grid-template-columns:minmax(112px,38%) 1fr 56px;align-items:center;gap:12px;font-size:13px}
-.brow .nm{color:var(--ink2);line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.brow.hi .nm{color:var(--ink);font-weight:500}
-.brow .tr{position:relative;height:8px;border-radius:4px;background:var(--raised)}
-.brow .tr i{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--c,var(--bar));width:calc(var(--w) * clamp(0,calc(var(--sp,0) * 1.8 - var(--k) * .08),1) * 1%)}
-.brow .vv{text-align:right;font:400 13px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink2)}
-.brow.hi .vv{color:var(--ink)}
-/* model pipeline */
-.stack{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
-.stack .blk{flex:1 1 120px;border:1px solid var(--line2);border-radius:8px;padding:12px;text-align:center;font:400 12px/1.4 var(--mono);color:var(--ink2);background:var(--panel)}
-.stack .blk b{display:block;margin-top:4px;font:500 20px/1.1 var(--sans);color:var(--ink)}
-.stack .arrow{align-self:center;color:var(--mut);font:400 16px/1 var(--mono)}
-.stack .blk.hot{border-color:var(--sig)}
-/* risk formula */
-.formula{font:400 clamp(15px,1.3vw,18px)/1.8 var(--mono);color:var(--ink)}
-.formula .t{display:inline-block;padding:0 8px;border-radius:6px;background:var(--raised);border:1px solid var(--line)}
-.formula .t.on{border-color:var(--sig)}
-.dots{display:flex;flex-wrap:wrap;gap:4px;margin-top:12px}
-.dots i{width:8px;height:8px;border-radius:50%;background:var(--ink2);opacity:calc(.18 + var(--p) * 2.6)}
-.dots i.kev{background:var(--kev);opacity:1}
-.gauge{position:relative;width:100%;aspect-ratio:2/1;max-width:280px;margin:4px auto 0}
-.gauge svg{width:100%;height:100%;overflow:visible}
-.gauge .g-bg{fill:none;stroke:var(--raised);stroke-width:12;stroke-linecap:round}
-.gauge .g-fg{fill:none;stroke:var(--sig);stroke-width:12;stroke-linecap:round;stroke-dasharray:var(--len) var(--len);stroke-dashoffset:calc(var(--len) * (1 - var(--g) * clamp(0,calc(var(--sp,0) * 1.6),1)))}
-.gauge .g-val{position:absolute;inset:auto 0 0;text-align:center}
-/* optimizer: the chosen patches move into the budget bin */
-.knap{position:relative;height:248px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.pool,.bin{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.bin{border-color:var(--line2)}
-.bin-fill{position:absolute;inset:auto 0 0;height:calc(var(--fill) * 1%);background:var(--raised);transition:height .3s var(--ease)}
-.pk{position:absolute;border-radius:4px;background:var(--c);transition:left .5s var(--ease),top .5s var(--ease),opacity .3s var(--ease)}
-.knap-label{position:absolute;left:12px;top:12px;font:400 12px/1 var(--mono);color:var(--mut);z-index:2}
-.knap-key{margin-top:12px}
-.knap-key i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c);margin:0 8px 0 16px;vertical-align:-1px}
-.knap-key i:first-child{margin-left:0}
-/* live */
-.feed{display:grid;gap:4px;font:400 13px/1.4 var(--mono)}
-.feed div{display:flex;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:6px;background:var(--panel)}
-.feed span:first-child{color:var(--ink2)}
-.feed span:last-child{text-align:right;font-variant-numeric:tabular-nums}
-.status{display:inline-flex;align-items:center;gap:8px;font:500 14px/1 var(--sans)}
-.status i{width:8px;height:8px;border-radius:50%;background:currentColor}
+/* diagram: blocks, wires, labels (sizes are in diagram units; a block is 520 wide and fills the view when the camera is on it) */
+#arch-svg text{font-family:var(--sans)}
+.n-box{fill:var(--panel);stroke:var(--line2);stroke-width:1;vector-effect:non-scaling-stroke;transition:stroke .3s var(--ease)}
+.n-head{fill:var(--raised)}
+.n-title{font-size:17px;font-weight:500;fill:var(--ink)}
+.n-tag{font:400 11px var(--mono);fill:var(--mut)}
+.n-rule{stroke:var(--line2);stroke-width:1;vector-effect:non-scaling-stroke}
+.node{transition:opacity .4s var(--ease)}
+.node.future{opacity:.45}
+.node.future .n-body{opacity:0}
+.node.on .n-box{stroke:var(--ink2)}
+.n-body{transition:opacity .3s var(--ease)}
+.big-label{font-size:64px;font-weight:500;fill:var(--ink);opacity:0;transition:opacity .3s var(--ease);pointer-events:none}
+#arch-svg.far .big-label{opacity:1}
+#arch-svg.far .n-body{opacity:.18}
+#arch-svg.far .node.future .n-body{opacity:0}
+.a{opacity:clamp(0,calc((var(--b,0) - var(--at,0)) * 6),1)}
+.g{transform-box:fill-box;transform-origin:0 50%;transform:scaleX(clamp(0,calc((var(--b,0) - var(--at,0)) * 3),1))}
+.t{font-size:12px;fill:var(--ink2)}
+.tm{font:400 11px var(--mono);fill:var(--ink2);font-variant-numeric:tabular-nums}
+#arch-svg .tm{font-family:var(--mono)}
+.ts{font-size:10.5px;fill:var(--mut)}
+.tb{fill:var(--ink);font-weight:500}
+.tk{font-size:12px;fill:var(--kev);font-weight:500}
+.t12{font-size:12px}.t13{font-size:13px}.t20{font-size:20px}.t28{font-size:28px}
+.sigtxt{fill:var(--sig)}
+.cell{fill:var(--ink2)}
+.chip{fill:var(--raised);stroke:var(--line2);stroke-width:1;vector-effect:non-scaling-stroke}
+.layer{fill:var(--bar);stroke:var(--ink2);stroke-width:1;vector-effect:non-scaling-stroke}
+.vec{fill:var(--bar2)}.vec.hi{fill:var(--sig)}
+.track{fill:var(--raised)}
+.sb{fill:var(--bar)}.sb2{fill:var(--bar2)}.swin{fill:var(--sig)}
+.tree{fill:var(--bar2)}
+.pos{fill:var(--bar2)}.neg{fill:var(--bar)}
+.dot-win{fill:var(--sig)}
+.sig-curve{fill:none;stroke:var(--bar2);stroke-width:2;vector-effect:non-scaling-stroke}
+.pool,.bin{fill:none;stroke:var(--line2);stroke-width:1;vector-effect:non-scaling-stroke}
+.bin{stroke:var(--ink2)}
+.bin-fill{fill:var(--raised)}
+.pk{fill:var(--bar);transition:transform .5s var(--ease),opacity .3s var(--ease)}
+.pk.in{fill:var(--sig)}
+.wire{fill:none;stroke:var(--line2);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.wire-lit{fill:none;stroke:var(--sig);stroke-width:2;vector-effect:non-scaling-stroke}
+.wire-lit.side{stroke:var(--ink2)}
+.w-label{font:400 13px var(--mono);fill:var(--mut);opacity:0;transition:opacity .3s var(--ease)}
+.w-label.on{opacity:1}
+#arch-svg .w-label{font-family:var(--mono)}
+.packet{fill:var(--sig)}
+#arch-svg.far .w-label{opacity:0}
 
 /* sections after the board */
 section.proof,section.try,section.limits{padding:128px clamp(16px,5vw,80px) 64px;max-width:1360px;margin:0 auto}
@@ -233,45 +203,34 @@ input[type=range]{width:100%;accent-color:var(--sig);height:28px}
 .foot{padding:64px clamp(16px,5vw,80px) 48px;border-top:1px solid var(--line);color:var(--ink2);font-size:14px}
 .foot .mono{font-size:12px;color:var(--mut)}
 
-/* tablets and phones: the board unpins; each module is a block whose panel opens as it scrolls into view */
+/* tablets and phones: the diagram stays pinned on top, the explanation sits under it */
 @media (max-width:900px){
   .bar-nav,.bar-classic{display:none}
   .bar-live{margin-left:auto}
-  .hero{height:170vh}
+  .hero{height:240vh}
   .hero-copy{max-width:100%}
   .hero-caption{top:80px;right:16px}
   #hero-canvas{opacity:calc(.6 + var(--hp,0) * .4)}
-  .arch{height:auto!important}
-  .arch-stage{position:relative;height:auto;display:block;padding:40px 16px}
-  .arch-rail{position:sticky;top:56px;z-index:5;height:56px;margin:0 -16px 20px;padding:0 12px;background:var(--bg);border-bottom:1px solid var(--line)}
-  .chip{width:auto}.chip-name{display:none}.chip-node{width:32px;height:32px;border-radius:8px}
-  .step{display:block;margin:0 0 72px}
-  .step-copy{opacity:1;transform:none;pointer-events:auto;margin-bottom:20px}
-  .step:not(.seen) .step-copy{opacity:0;transform:translateY(12px)}
-  .step-panel{padding:16px;clip-path:inset(0 0 100% 0 round 16px)}
-  .step.seen .step-panel{clip-path:inset(0 0 0 0 round 16px)}
-  .step.seen .pi{opacity:1;transform:none;transition-delay:calc(.25s + min(var(--i,0),5) * 50ms)}
-  .panel-grid{grid-template-columns:minmax(0,1fr)}
-  .panel-grid>*{grid-column:1/-1!important}
-  .knap{height:240px}
+  .arch-stage{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;padding:64px 12px 16px;gap:12px}
+  .arch-view{grid-row:1;border-radius:12px}
+  .arch-left{grid-row:2;display:block}
+  .arch-copy{min-height:34vh;align-items:start}
+  .ac-step h3{margin-top:8px;font-size:22px}
+  .ac-step p{margin-top:8px;font-size:14px;line-height:1.5}
+  .ac-step .rule{display:none}
+  .arch-index{display:none}
   .console{grid-template-columns:minmax(0,1fr);padding:20px}
   .lane{grid-template-columns:minmax(92px,120px) 1fr 56px;gap:12px}
   .lane .vv{font-size:17px}
   .limit-list{grid-template-columns:1fr}
   section.proof,section.try,section.limits{padding-top:96px}
 }
-/* short desktop screens: keep every module inside the pinned board without an inner scrollbar */
-@media (min-width:901px) and (max-height:860px){
-  .arch-stage{padding-top:72px;gap:16px 3vw}
-  .step-panel{padding:16px 20px}
-  .panel-grid{gap:8px}
-  .cell{padding:12px}
-  .cell h4{margin-bottom:8px}
-  .big{font-size:clamp(24px,2.2vw,32px)}
-  .sub{font-size:12px;line-height:1.45;margin-top:4px}
-  .timeline{height:32px}
-  .dots i{width:6px;height:6px}
-  .step-copy h3{font-size:clamp(26px,2.4vw,36px)}
+/* short desktop screens: tighter copy so the pinned stage fits */
+@media (min-width:901px) and (max-height:820px){
+  .arch-stage{padding-top:72px;padding-bottom:20px}
+  .ac-step h3{font-size:clamp(24px,2.2vw,32px)}
+  .ac-step p{margin-top:12px;font-size:15px}
+  .ac-step .rule{margin-top:14px;padding:10px 14px}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
