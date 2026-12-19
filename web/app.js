@@ -191,7 +191,7 @@ function openDrawer(kick, title, html, origin=null) {
   drawerFlight?.cancel();
   drawerMarker = origin;
   $("#drawer").classList.toggle("from-marker",Boolean(origin));
-  $("#dk").textContent = kick; $("#dt").textContent = title; $("#db").innerHTML = html;
+  $("#dk").textContent = kick; $("#drawer-title").textContent = title; $("#db").innerHTML = html;
   $("#drawer").classList.add("open"); $("#scrim").classList.add("on");
   enterOverlay($("#dx"));
   if (origin) overlayTrigger = origin;
@@ -217,8 +217,6 @@ function table(host, rows, cols, o = {}) {
   /* cols: {k,label,num,fmt,sort}; o:{pageSize,onRow,selKey,sortKey,desc,empty} */
   let sortKey = o.sortKey || cols[0].k, desc = o.desc ?? true, page = 0; const size = o.pageSize || 12;
   const draw = () => {
-    window.Story?.leave();
-    document.body.classList.toggle("is-story", page.id === "intro");
     const c = cols.find(c => c.k === sortKey) || cols[0];
     const sorted = [...rows].sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (typeof x === "string" ? x.localeCompare(y) : x - y) * (desc ? -1 : 1); });
     const pages = Math.max(1, Math.ceil(sorted.length / size)); page = Math.min(page, pages - 1);

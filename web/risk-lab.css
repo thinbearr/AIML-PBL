@@ -1,4 +1,4 @@
-/* Network lab, patch walkthrough and strategy replay. The map frames stay dark in both themes, like an instrument. */
+/* Network lab, patch walkthrough and strategy replay. The map frames use the --map tokens of the current theme. */
 .lab-nav{display:flex;gap:20px;flex-wrap:wrap;margin:0 0 20px;font-weight:500}
 .lab.card{padding:0;border-color:var(--line2);overflow-wrap:anywhere}
 .lab-title{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:18px 24px;border-bottom:1px solid var(--line2)}
@@ -17,35 +17,35 @@
 .lab-status,.replay-status{font-size:.9rem;color:var(--ink2)}
 #n-host{width:100%;max-width:100%}
 #inspect-host{margin-top:9px;width:100%}
-.map-frame{min-width:0;display:flex;flex-direction:column;background:#07080d;color:#c6cbd8}
+.map-frame{min-width:0;display:flex;flex-direction:column;background:var(--map);color:var(--map-ink2)}
 .map-tools,.map-key{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;font:400 .875rem var(--sans)}
-.map-tools{justify-content:space-between;border-bottom:1px solid #232836}
+.map-tools{justify-content:space-between;border-bottom:1px solid var(--map-line)}
 #n-ex{display:flex;gap:4px}
-.map-tools .chip,.turn-map button{background:transparent;border:1px solid #4a5163;color:#eef0f5;font-size:.8rem;padding:4px 8px}
-.map-tools .chip.on{background:#232836;border-color:#5b6476;color:#eef0f5}
-.risk-map{width:100%;display:block;margin:auto;touch-action:pan-y;cursor:grab;background:#07080d}
+.map-tools .chip,.turn-map button{background:transparent;border:1px solid var(--map-line2);color:var(--map-ink);font-size:.8rem;padding:4px 8px}
+.map-tools .chip.on{background:var(--map-on);border-color:var(--map-line2);color:var(--map-ink)}
+.risk-map{width:100%;display:block;margin:auto;touch-action:pan-y;cursor:grab;background:var(--map)}
 .risk-map:active{cursor:grabbing}
-.map-shelf{fill:#11141c;stroke:#4a5163;stroke-width:1.7}
-.map-shelf[data-tier=dmz]{fill:#171b25}
-.map-shelf[data-tier=internal]{fill:#1e2330}
-.map-contour{fill:none;stroke:#5b6476;stroke-opacity:.34;stroke-width:.9}
-.map-links{stroke:#e5b45a;stroke-width:1.4;stroke-dasharray:4 4;pointer-events:none}
-.host-face{stroke:#07080d;stroke-width:1}
+.map-shelf{fill:var(--map-t1);stroke:var(--map-line2);stroke-width:1.7}
+.map-shelf[data-tier=dmz]{fill:var(--map-t2)}
+.map-shelf[data-tier=internal]{fill:var(--map-t3)}
+.map-contour{fill:none;stroke:var(--map-line2);stroke-opacity:.34;stroke-width:.9}
+.map-links{stroke:var(--st-warn);stroke-width:1.4;stroke-dasharray:4 4;pointer-events:none}
+.host-face{stroke:var(--map);stroke-width:1}
 .risk-host .host-outline,.risk-host .patch-tick,.risk-host .change-ring{opacity:0}
-.risk-host.has-patch .patch-tick{opacity:1;stroke:#c6f36b;stroke-width:1.6;paint-order:stroke}
-.risk-host.selected .host-outline,.risk-host:focus-visible .host-outline,.risk-host:hover .host-outline{opacity:1;stroke:#eef0f5;stroke-width:1.8}
-.change-ring{stroke:#c6f36b;stroke-width:2}
-.map-seam{stroke:#e5b45a;stroke-dasharray:4 3;stroke-width:1.8}
-.map-key{color:#c6cbd8;font-size:.76rem}
-.risk-gradient{display:inline-block;width:48px;height:6px;background:linear-gradient(90deg,#5c6780,#ff6b5a)}
+.risk-host.has-patch .patch-tick{opacity:1;stroke:var(--map-ink);stroke-width:1.5}
+.risk-host.selected .host-outline,.risk-host:focus-visible .host-outline,.risk-host:hover .host-outline{opacity:1;stroke:var(--map-ink);stroke-width:1.8}
+.change-ring{stroke:var(--acc);stroke-width:2}
+.map-seam{stroke:var(--st-warn);stroke-dasharray:4 3;stroke-width:1.8}
+.map-key{color:var(--map-ink2);font-size:.76rem}
+.risk-gradient{display:inline-block;width:48px;height:6px;background:linear-gradient(90deg,var(--map-low),var(--bad))}
 .map-tick{font-size:15px}
 .turn-map{display:flex;gap:4px;margin-left:auto}
 .turn-map button{font-size:1.15rem;min-width:36px}
-.wipe{display:grid;grid-template-columns:1fr auto;gap:4px;padding:12px 16px;border-top:1px solid #232836;background:#0b0d14}
+.wipe{display:grid;grid-template-columns:1fr auto;gap:4px;padding:12px 16px;border-top:1px solid var(--map-line);background:var(--map)}
 .wipe label{font-weight:500}
-.wipe output,.wipe>div{font:.8rem var(--mono);color:#c6cbd8}
+.wipe output,.wipe>div{font:.8rem var(--mono);color:var(--map-ink2)}
 .wipe input,.wipe>div{grid-column:1/-1}
-.wipe input{accent-color:#c6f36b}
+.wipe input{accent-color:var(--acc)}
 .wipe>div{display:flex;justify-content:space-between}
 .host-strip,.host-context{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .host-strip{padding:12px 24px;border-top:1px solid var(--line2);font-size:.9rem}

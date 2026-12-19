@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<script>try { if (localStorage.getItem("bulletin-mode") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script>try { if (localStorage.getItem("bulletin-mode") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}</script>
 <link rel="icon" type="image/svg+xml" href="/bulletin-mark.svg">
 <title>The Triage Bulletin · Exploit-aware patch prioritization</title>
 <meta name="description" content="How a model predicts which new CVEs attackers will exploit, and how an optimizer turns that into a patch plan. The whole pipeline, its results and the working planner, on live data.">
@@ -20,7 +20,7 @@
   <main class="view" id="view" tabindex="-1"></main>
 </div>
 <div class="scrim" id="scrim"></div>
-<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dt"><div class="dh"><div style="flex:1"><div class="kick" id="dk" style="margin:0 0 4px"></div><h2 id="dt" style="margin:0"></h2></div><button class="iconbtn" id="dx" aria-label="Close">✕</button></div><div class="db" id="db"></div></aside>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title"><div class="dh"><div style="flex:1"><div class="kick" id="dk" style="margin:0 0 4px"></div><h2 id="drawer-title" style="margin:0"></h2></div><button class="iconbtn" id="dx" aria-label="Close">✕</button></div><div class="db" id="db"></div></aside>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="inventory-title"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="/charts.js"></script>

@@ -3,8 +3,11 @@
    Loaded on demand (ES module) from breach.js. Three.js r170 is vendored in /vendor for offline use. */
 import * as THREE from "/vendor/three.module.min.js";
 
-const INK = 0xeef0f5, PLATE = 0x171b25, PLATE_EDGE = 0x4a5163, LINK = 0xa3a9b8, BAD = 0xff6b5a, GOOD = 0xc6f36b;
-const LOW = [92, 103, 128], HIGH = [255, 107, 90];
+const token = name => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+const C = {};
+function readTheme() {
+  for (const [k, name] of [["ink", "--map-ink"], ["plate", "--map-t2"], ["edge", "--map-line2"], ["link", "--map-ink2"], ["outline", "--map"], ["low", "--map-low"], ["bad", "--bad"], ["good", "--acc"]]) C[k] = token(name);
+}
 const TIERS = [{id: "internet", y: 4.2, name: "Internet"}, {id: "dmz", y: 2.1, name: "DMZ"}, {id: "internal", y: 0, name: "Internal"}];
 const W = 10, D = 5.4;
 
@@ -18,7 +21,7 @@ function label(text) {
   c.width = 256; c.height = 64;
   const g = c.getContext("2d");
   g.font = "500 30px 'IBM Plex Mono', Consolas, monospace";
-  g.fillStyle = "#eef0f5"; g.textBaseline = "middle";
+  g.fillStyle = "#ffffff"; g.textBaseline = "middle";
   g.fillText(text, 4, 34);
   const texture = new THREE.CanvasTexture(c);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -29,6 +32,7 @@ function label(text) {
 }
 
 export function mountTowers(stage, hosts, opts) {
+  readTheme();
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canvas = document.createElement("canvas");
   canvas.className = "attack-3d";
@@ -44,27 +48,29 @@ export function mountTowers(stage, hosts, opts) {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(33, 850 / 418, .1, 200);
-  scene.add(new THREE.HemisphereLight(0xeef0f5, 0x0b0d14, 2.1));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4044, 2.1));
   const sun = new THREE.DirectionalLight(0xffffff, 1.7);
   sun.position.set(-6, 11, 8);
   scene.add(sun);
 
   /* tier plates */
-  const plates = new Map();
+  const plates = new Map(), themed = [];   // themed: [material, colour key], recoloured when the theme changes
   for (const t of TIERS) {
     const group = new THREE.Group();
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(W, .08, D), new THREE.MeshLambertMaterial({color: PLATE, transparent: true, opacity: .9}));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(W, .08, D), new THREE.MeshLambertMaterial({color: C.plate, transparent: true, opacity: .9}));
     slab.position.y = t.y - .04;
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), new THREE.LineBasicMaterial({color: PLATE_EDGE}));
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), new THREE.LineBasicMaterial({color: C.edge}));
     edges.position.copy(slab.position);
     const pts = [];
     for (let x = -W / 2 + .5; x < W / 2; x += .5) pts.push(x, t.y + .002, -D / 2, x, t.y + .002, D / 2);
     for (let z = -D / 2 + .5; z < D / 2; z += .5) pts.push(-W / 2, t.y + .002, z, W / 2, t.y + .002, z);
     const gridGeometry = new THREE.BufferGeometry();
     gridGeometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-    const grid = new THREE.LineSegments(gridGeometry, new THREE.LineBasicMaterial({color: PLATE_EDGE, transparent: true, opacity: .22}));
+    const grid = new THREE.LineSegments(gridGeometry, new THREE.LineBasicMaterial({color: C.edge, transparent: true, opacity: .22}));
     const name = label(t.name);
     name.position.set(-W / 2 - .1, t.y + .35, D / 2 + .2);
+    name.material.color.copy(C.ink);
+    themed.push([slab.material, "plate"], [edges.material, "edge"], [grid.material, "edge"], [name.material, "ink"]);
     group.add(slab, edges, grid, name);
     scene.add(group);
     plates.set(t.id, group);
@@ -96,13 +102,13 @@ export function mountTowers(stage, hosts, opts) {
       towers.setMatrixAt(s.k, m.compose(v, q, sc));
       v.set(s.x, s.y - .02, s.z); sc.set(on ? s.w + .045 : 0, on ? s.height + .04 : 0, on ? s.w + .045 : 0);
       hull.setMatrixAt(s.k, m.compose(v, q, sc));
-      if (breached.has(s.h.i)) color.setHex(BAD);
+      if (breached.has(s.h.i)) color.copy(C.bad);
       else {
         const f = Math.sqrt(Math.min(1, Math.max(0, risk(s.h) / scale)));
-        color.setRGB(...LOW.map((c, i) => (c + (HIGH[i] - c) * f) / 255), THREE.SRGBColorSpace);
+        color.copy(C.low).lerp(C.bad, f);
       }
       towers.setColorAt(s.k, color);
-      color.setHex(breached.has(s.h.i) ? BAD : s.h.patched && wipe >= 50 ? GOOD : 0x07080d);
+      color.copy(breached.has(s.h.i) ? C.bad : s.h.patched && wipe >= 50 ? C.good : C.outline);
       hull.setColorAt(s.k, color);
     }
     towers.instanceMatrix.needsUpdate = hull.instanceMatrix.needsUpdate = true;
@@ -111,8 +117,9 @@ export function mountTowers(stage, hosts, opts) {
   const top = s => new THREE.Vector3(s.x, s.y + s.height, s.z);
 
   /* parent links as arcs between tiers */
-  const linkMaterial = new THREE.LineBasicMaterial({color: LINK, transparent: true, opacity: .32});
-  const focusMaterial = new THREE.LineBasicMaterial({color: INK, transparent: true, opacity: .95});
+  const linkMaterial = new THREE.LineBasicMaterial({color: C.link, transparent: true, opacity: .32});
+  const focusMaterial = new THREE.LineBasicMaterial({color: C.ink, transparent: true, opacity: .95});
+  themed.push([linkMaterial, "link"], [focusMaterial, "ink"]);
   let links = null, focus = null;
   function arc(a, b, out, lift = .45) {
     const curve = new THREE.QuadraticBezierCurve3(a, new THREE.Vector3((a.x + b.x) / 2, Math.max(a.y, b.y) + lift, (a.z + b.z) / 2), b);
@@ -136,7 +143,7 @@ export function mountTowers(stage, hosts, opts) {
     scene.add(links);
     rebuildFocus();
   }
-  const ring = new THREE.Mesh(new THREE.RingGeometry(.2, .27, 40), new THREE.MeshBasicMaterial({color: INK, side: THREE.DoubleSide}));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.2, .27, 40), new THREE.MeshBasicMaterial({color: C.ink, side: THREE.DoubleSide}));
   ring.rotation.x = -Math.PI / 2;
   scene.add(ring);
   function rebuildFocus() {
@@ -147,9 +154,10 @@ export function mountTowers(stage, hosts, opts) {
 
   /* breach sparks */
   const sparks = new THREE.InstancedMesh(new THREE.SphereGeometry(.07, 12, 8), new THREE.MeshBasicMaterial({color: 0xffffff}), hosts.length + 4);
-  const glow = new THREE.InstancedMesh(new THREE.SphereGeometry(.17, 12, 8), new THREE.MeshBasicMaterial({color: BAD, transparent: true, opacity: .28, depthWrite: false}), hosts.length + 4);
+  const glow = new THREE.InstancedMesh(new THREE.SphereGeometry(.17, 12, 8), new THREE.MeshBasicMaterial({color: C.bad, transparent: true, opacity: .28, depthWrite: false}), hosts.length + 4);
   sparks.count = glow.count = 0;
   scene.add(sparks, glow);
+  themed.push([glow.material, "bad"], [ring.material, "ink"]);
 
   /* camera orbit */
   let yaw = -.5, pitch = .4, radius = 18, drag = null, idleSince = performance.now(), frame = 0, shown = false, onScreen = true;
@@ -235,9 +243,11 @@ export function mountTowers(stage, hosts, opts) {
   }
   function start() { if (!frame && shown && onScreen) { last = performance.now(); frame = requestAnimationFrame(loop); } }
   document.addEventListener("visibilitychange", start);
+  const retheme = new MutationObserver(() => { readTheme(); for (const [material, key] of themed) material.color.copy(C[key]); });
+  retheme.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
   function destroy() {
     cancelAnimationFrame(frame); frame = 0;
-    resizer.disconnect(); watcher.disconnect();
+    resizer.disconnect(); watcher.disconnect(); retheme.disconnect();
     document.removeEventListener("visibilitychange", start);
     renderer.dispose();
   }
@@ -260,7 +270,7 @@ export function mountTowers(stage, hosts, opts) {
         const size = f < 1 ? 1 : 1 - (t - e.t1) / .6;
         sc.setScalar(size);
         sparks.setMatrixAt(n, m.compose(v, q, sc)); glow.setMatrixAt(n, m);
-        sparks.setColorAt(n, color.setHex(f < 1 ? 0xffd5cf : GOOD));
+        sparks.setColorAt(n, color.copy(f < 1 ? C.bad : C.good));
         n++;
       }
       if (e.ok && f >= 1) breached.add(e.to);

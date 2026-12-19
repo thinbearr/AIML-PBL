@@ -78,7 +78,11 @@ function bindAtlas(figure, weights) {
   const levels=reliefSlices(), preference=matchMedia("(prefers-reduced-motion: reduce)");
   let visible=true, previous=0, frame=0, turned=0;
   let yaw=-.2, orbit=-.2, pitch=.53, aimY=0, aimX=0, dragging=null, selected=2, lift=0;
-  let pixelWidth=0, pixelHeight=0;
+  let pixelWidth=0, pixelHeight=0, ink;
+  const rgb=name=>{const h=getComputedStyle(document.documentElement).getPropertyValue(name).trim();return [1,3,5].map(i=>parseInt(h.slice(i,i+2),16));};
+  const blend=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
+  const readInk=()=>{ink={line:rgb("--map-line2"),low:rgb("--map-t1"),high:rgb("--map-t3"),accent:rgb("--acc")};};
+  readInk();
   const nodes=ATLAS_TIERS.map(t=>({...t,z:atlasHeight(t.x,t.y)}));
   function draw() {
     const w=screen.clientWidth, h=screen.clientHeight;
@@ -94,7 +98,7 @@ function bindAtlas(figure, weights) {
       ctx.setTransform(pixelWidth/550,0,0,pixelHeight/330,0,0);
       ctx.clearRect(0,0,550,330);
       // Perspective grid establishes the ground plane as the relief turns.
-      ctx.lineWidth=.65; ctx.strokeStyle="rgba(163,169,184,.16)"; ctx.beginPath();
+      ctx.lineWidth=.65; ctx.strokeStyle=`rgba(${ink.line},.3)`; ctx.beginPath();
       for(let i=-280;i<=280;i+=28) {
         ctx.moveTo(...project(-280,i,0));ctx.lineTo(...project(280,i,0));
         ctx.moveTo(...project(i,-210,0));ctx.lineTo(...project(i,210,0));
@@ -104,9 +108,8 @@ function bindAtlas(figure, weights) {
         const t=z/154;
         const band=selected===0 ? .83 : selected===1 ? .48 : .15;
         const accent=Math.exp(-((t-band)**2)/.018);
-        const mix=(a,b)=>Math.round(a+(b-a)*accent);   // neutral contours; the selected tier's height band turns lime
-        ctx.fillStyle=`rgb(${Math.round(15+16*t)},${Math.round(18+18*t)},${Math.round(26+24*t)})`;
-        ctx.strokeStyle=`rgba(${mix(112+50*t,198)},${mix(120+50*t,243)},${mix(140+46*t,107)},${(.55+.4*accent).toFixed(2)})`;
+        ctx.fillStyle=`rgb(${blend(ink.low,ink.high,t)})`;
+        ctx.strokeStyle=`rgba(${blend(ink.line,ink.accent,accent)},${(.6+.4*accent).toFixed(2)})`;   // the selected tier's height band takes the accent
         ctx.lineWidth=.9+.5*accent;
         for(const loop of loops) {
           ctx.beginPath();
@@ -169,11 +172,12 @@ function bindAtlas(figure, weights) {
   const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;previous=0;schedule();});
   observer.observe(figure);
   const resize=new ResizeObserver(schedule);resize.observe(screen);
+  const theme=new MutationObserver(()=>{readInk();draw();});theme.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
   document.addEventListener("visibilitychange",schedule);
   // A forced refresh may replace the view without changing the URL.
   const lifetime=new MutationObserver(()=>{
     if(figure.isConnected) return;
-    cancelAnimationFrame(frame);observer.disconnect();resize.disconnect();lifetime.disconnect();
+    cancelAnimationFrame(frame);observer.disconnect();resize.disconnect();theme.disconnect();lifetime.disconnect();
     document.removeEventListener("visibilitychange",schedule);
   });
   lifetime.observe(document.getElementById("view"),{childList:true});

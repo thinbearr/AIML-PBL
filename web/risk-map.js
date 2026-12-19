@@ -54,8 +54,7 @@ function mountRiskMap(svg, hosts, onInspect) {
     const patchedSide=after===100 || (after>0 && e.sx<=850*after/100);
     const risk=patchedSide?e.h.residual:e.h.initial;
     const strength=Math.sqrt(Math.min(1,Math.max(0,risk/scale)));
-    const low=[92,103,128], high=[255,107,90];
-    e.face.setAttribute("fill",`rgb(${low.map((v,i)=>Math.round(v+(high[i]-v)*strength)).join(",")})`);
+    e.face.style.fill=`color-mix(in srgb,var(--bad) ${(strength*100).toFixed(1)}%,var(--map-low))`;
     e.group.classList.toggle("has-patch",patchedSide && e.h.patched);
   }
   function connections() {

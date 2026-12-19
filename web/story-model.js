@@ -107,7 +107,7 @@
     if (sh) {
       const rows = sh.contrib.slice(0, 7); let run = sh.baseline; const pts = [run];
       rows.forEach(r => { run += r.delta; pts.push(run); });
-      const lo = Math.min(0, ...pts, sh.output), hi = Math.max(...pts, sh.output), X = v => 300 + (v - lo) / (hi - lo || 1) * 170;
+      const lo = Math.min(0, ...pts, sh.output), hi = Math.max(...pts, sh.output), X = v => 312 + (v - lo) / (hi - lo || 1) * 136;   // clear of the labels and the number column
       wf += T(215, 74, `Why ${esc(C.cve_id)} scored high`, "ts", .45) + T(215, 90, "TreeSHAP, in log-odds", "ts", .45);
       wf += `<line class="a n-rule" style="--at:.45" x1="${X(0)}" x2="${X(0)}" y1="98" y2="${110 + (rows.length + 1) * 22}"/>`;
       wf += T(215, 116, "Average CVE", "t", .5) + `<rect class="a sb" style="--at:.5" x="${Math.min(X(0), X(sh.baseline))}" y="106" width="${Math.abs(X(sh.baseline) - X(0)).toFixed(1)}" height="12" rx="2"/>` + T(500, 116, nf(sh.baseline, 2), "tm", .5, 'text-anchor="end"');
