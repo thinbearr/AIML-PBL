@@ -576,7 +576,7 @@ local and team mode, HTTPS with a generated certificate, importer and version un
    deployment needs a shared database and job queue instead of one SQLite file.
 
 ## The demo site (tabs in the menu)
-1. **Overview** – scroll-driven ranking diagram, nine-step model walkthrough following a CVE in a selected patch, and headline backtest results
+1. **Overview** – scroll-driven ranking diagram, nine-step model architecture that opens block by block and follows one exploited CVE to its patch, and headline backtest results
 2. **Risk model** – every model vs CVSS and EPSS, the model-selection table (rolling validation), the CySecBERT encoder
    and artifact sizes, calibration, live FN:FP cost slider
 3. **Network & risk** – tiered host atlas, on-demand 3D towers, connected patch/host drill-down and an illustrative
@@ -605,9 +605,10 @@ fair baseline (for example EPSS + ILP) with a meter and reference ticks where a 
 validated palette (light and dark) shared by every chart.
 
 The planner stores the budget, strategy, downtime and toggles in the URL fragment. Reload, Back and Forward restore
-the settings. Print plan prints the complete current patch list with settings, totals and generation date. The More
-menu includes a keyboard-accessible glossary. IBM Plex Sans, IBM Plex Mono and Source Serif 4 are self-hosted
-Latin WOFF2 subsets (OFL licenses in `web/vendor/fonts/`). The ranking diagram uses Canvas 2D. Three.js is loaded
+the settings. Print plan prints the complete current patch list with settings, totals and generation date. The first use of
+CVSS, EPSS, KEV, ILP, PR-AUC and NSGA-II on a page explains the term on hover, focus or tap; the More menu has the full glossary. IBM Plex Sans, IBM Plex Mono and Source Serif 4 are self-hosted
+Latin WOFF2 subsets (OFL licenses in `web/vendor/fonts/`). The opening CVE cloud is drawn in 3D on a 2D canvas.
+Phones and reduced motion get the architecture as cards. Three.js is loaded
 when 3D towers are requested, and the atlas remains available without WebGL. Reduced motion leaves the data,
 navigation and controls available. The synthetic Model impact section shows available aggregate ranking, calibration
 and backtest metrics when the per-CVE test prediction export is absent.

@@ -379,6 +379,8 @@ async function route(force) {
   document.body.classList.toggle("is-story",page.id==="intro");
   v.innerHTML=`<div class="card" role="status" aria-label="Loading page"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
   if(!force)scrollTo({top:0});
+  if(!force&&!query.has("patch"))window.Motion?.turn(v,page.id);   // a patch being followed flies to its host, so that page stays still
+  const began=performance.now();
   try {await page.render(v,tok);}
   catch(e){
     if(tok!==_routeToken||e.name==="AbortError")return;
@@ -389,7 +391,8 @@ async function route(force) {
   if (page.hidden) {
     $("#view .sectionhead")?.insertAdjacentHTML("afterend", '<div class="pagelinks"><a class="btn ghost sm" href="#/planner">Return to planner</a></div>');
   }
-  window.Motion?.after();
+  window.Motion?.after(v,performance.now()-began<350);
+  explainTerms(v);
 }
 window.addEventListener("hashchange", () => route());
 

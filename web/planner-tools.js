@@ -1,14 +1,43 @@
 /* Plain-language reference and the printable plan are shared UI features. */
+const GLOSSARY = [
+  ["CVSS","Common Vulnerability Scoring System. A severity score describing the technical impact and conditions of a vulnerability."],
+  ["EPSS","Exploit Prediction Scoring System. A public estimate of the chance a vulnerability will be exploited in the next 30 days."],
+  ["KEV","Known Exploited Vulnerabilities. CISA’s catalog of vulnerabilities with evidence of exploitation."],
+  ["ILP","Integer linear programming. An optimization technique that chooses discrete actions under linear limits, such as a patch-hour budget."],
+  ["PR-AUC","Area under the precision–recall curve. Measures how well a ranking retrieves positive cases as its threshold changes."],
+  ["NSGA-II","Non-dominated Sorting Genetic Algorithm II. A search method that evolves candidate plans to explore trade-offs between competing objectives."]
+];
+/* The first time a term appears in a page's text it becomes a small button that explains it on hover, focus or tap. */
+function explainTerms(view) {
+  const pattern = new RegExp(`(?<![\\w-])(${GLOSSARY.map(([term]) => term).join("|")})(?![\\w-])`);
+  const skip = "a,button,summary,label,select,option,svg,table,code,h1,h2,h3,h4,.formula,.arch,.fig,.tag,.chips,.gloss,.term,.busy,[role=status],[aria-live]";
+  const scopes = view.querySelector(".toolsec") ? view.querySelectorAll(".toolsec") : [view];
+  for (const scope of scopes) {
+    const left = new Map(GLOSSARY), walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT), found = [];
+    for (let node = walker.nextNode(); node && left.size; node = walker.nextNode()) {
+      const hit = pattern.exec(node.data);
+      if (!hit || !left.has(hit[1]) || !node.parentElement.closest("p,li,.sub,.lede") || node.parentElement.closest(skip)) continue;
+      found.push([node, hit.index, hit[1], left.get(hit[1])]); left.delete(hit[1]);
+    }
+    for (const [node, index, term, meaning] of found) {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "gloss"; button.textContent = term; button.setAttribute("aria-description", meaning);
+      const rest = node.splitText(index); rest.data = rest.data.slice(term.length); rest.before(button);
+    }
+  }
+}
+function showTerm(button) {
+  const box = button.getBoundingClientRect();
+  TT.show(`<div class="gloss-tip"><b>${esc(button.textContent)}</b> ${esc(button.getAttribute("aria-description"))}</div>`, box.left - 16, box.top);
+  const below = box.bottom + 8;   // under the word, so the sentence above stays readable
+  if (below + TT.el.offsetHeight < innerHeight - 8) TT.el.style.top = below + "px";
+}
+for (const [event, show] of [["pointerover", 1], ["focusin", 1], ["click", 1], ["pointerout", 0], ["focusout", 0]])
+  document.addEventListener(event, e => { const button = e.target.closest?.(".gloss"); if (button) show ? showTerm(button) : TT.hide(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") TT.hide(); });
+
 function openGlossary() {
-  const definitions = [
-    ["CVSS","Common Vulnerability Scoring System. A severity score describing the technical impact and conditions of a vulnerability."],
-    ["EPSS","Exploit Prediction Scoring System. A public estimate of the chance a vulnerability will be exploited in the next 30 days."],
-    ["KEV","Known Exploited Vulnerabilities. CISA’s catalog of vulnerabilities with evidence of exploitation."],
-    ["ILP","Integer linear programming. An optimization technique that chooses discrete actions under linear limits, such as a patch-hour budget."],
-    ["PR-AUC","Area under the precision–recall curve. Measures how well a ranking retrieves positive cases as its threshold changes."],
-    ["NSGA-II","Non-dominated Sorting Genetic Algorithm II. A search method that evolves candidate plans to explore trade-offs between competing objectives."]
-  ];
-  openDrawer("Reference","Glossary",'<dl class="glossary">'+definitions.map(([term,definition])=>'<dt>'+esc(term)+'</dt><dd>'+esc(definition)+'</dd>').join("")+'</dl>');
+  openDrawer("Reference","Glossary",'<dl class="glossary">'+GLOSSARY.map(([term,definition])=>'<dt>'+esc(term)+'</dt><dd>'+esc(definition)+'</dd>').join("")+'</dl>');
 }
 function renderPrintPlan(plan, settings) {
   document.querySelector(".print-plan")?.remove();

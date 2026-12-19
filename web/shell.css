@@ -320,3 +320,9 @@ button.opt.on{box-shadow:inset 3px 0 var(--acc);background:var(--acc-soft)}
     scroll-margin-top:calc(var(--chrome-h,145px) + 145px);
   }
 }
+
+/* explained terms */
+.gloss{display:inline;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-decoration:underline dotted var(--mut) 1px;text-underline-offset:4px;cursor:help}
+.gloss:hover{text-decoration-color:var(--acc);color:var(--acc)}
+.app{overflow-x:clip}   /* a page sliding in must not widen the document */
+.gloss-tip{max-width:min(300px,calc(100vw - 40px));font:400 14px/1.5 var(--sans);white-space:normal}

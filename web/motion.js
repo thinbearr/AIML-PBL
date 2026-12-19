@@ -1,7 +1,83 @@
-/* Shared reading progress, navigation and reduced-motion helpers.
-   Everything here is decoration. With prefers-reduced-motion the page renders fully and statically. */
+/* Motion layer: page turns, headline and scroll reveals, count-up numbers, reading progress, nav underline.
+   Everything here is decoration. It moves only opacity and transforms, and never hides something already on screen. With prefers-reduced-motion the page renders fully and statically. */
 window.Motion = (() => {
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* Split the text of an element into word spans, keeping inline markup (<b>, <mark>, <br>) intact. */
+  function splitWords(root, cls) {
+    const words = [];
+    const walk = node => {
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType === 3) {
+          const frag = document.createDocumentFragment();
+          for (const part of child.textContent.split(/(\s+)/)) {
+            if (!part) continue;
+            if (/^\s+$/.test(part)) { frag.append(part); continue; }
+            const s = document.createElement("span"); s.className = cls; s.textContent = part; frag.append(s); words.push(s);
+          }
+          child.replaceWith(frag);
+        } else if (child.nodeType === 1 && !child.matches("svg, .tag, mark")) walk(child);
+        else if (child.nodeType === 1 && child.matches("mark")) { child.classList.add(cls); words.push(child); }
+      }
+    };
+    walk(root);
+    return words;
+  }
+
+  /* The new page slides in from the side it sits on in the menu. */
+  let current = null;
+  function turn(view, id) {
+    const at = x => NAV.findIndex(p => p.id === x), back = at(id) < at(current), first = current === null, same = current === id;
+    current = id;
+    if (first || same || reduced() || !view.animate) return;
+    view.animate([{ opacity: 0, transform: `translateX(${back ? -20 : 20}px)` }, { opacity: 1, transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
+  /* Page headline: each word rises out of a mask, one after another. */
+  function headline(h) {
+    splitWords(h, "hw").forEach((w, i) => {
+      const mask = document.createElement("span"); mask.className = "hw-mask";
+      w.replaceWith(mask); mask.append(w); w.style.setProperty("--i", i);
+    });
+    h.classList.add("split");
+  }
+  /* Numbers count up the first time they scroll into view. */
+  const counted = new WeakSet();
+  function countUp(root) {
+    if (reduced()) return;
+    for (const el of root.querySelectorAll(".count")) {
+      if (counted.has(el)) continue; counted.add(el);
+      const original = el.textContent, m = /^([\d,]+(?:\.\d+)?)$/.exec(original.trim());
+      if (!m) continue;
+      const end = Number(m[1].replaceAll(",", "")), dec = (m[1].split(".")[1] || "").length, t0 = performance.now();
+      let written = original;
+      const tick = t => {
+        if (!el.isConnected || el.textContent !== written) return;   // page code replaced the value: stop
+        const f = Math.max(0, Math.min(1, (t - t0) / 600)), e = 1 - Math.pow(1 - f, 3);
+        written = el.textContent = f === 1 ? original : nf(end * e, dec);
+        if (f < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
+  }
+  /* Blocks below the fold rise in as they are reached (anything already scrolled past counts as reached). Blocks already visible are left alone unless the page has only just appeared. */
+  const REVEAL = ".sectionhead .lede,.sectionhead .definition,.card,.figs,.flow .step,.view > h2,.finding,.callout,.phase,.footnotes,.pagelinks,#criteria li";
+  let io;
+  function reveal(view, fresh) {
+    io?.disconnect();
+    io = new IntersectionObserver(entries => {
+      const shown = entries.filter(e => e.isIntersecting).map(e => e.target)
+        .sort((a, b) => { const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return p.top - q.top || p.left - q.left; });
+      shown.forEach((el, i) => {
+        el.style.transitionDelay = `${Math.min(i, 5) * 40}ms`;
+        el.classList.add("in"); io.unobserve(el); countUp(el);
+        setTimeout(() => { el.style.transitionDelay = ""; el.classList.remove("rv", "in"); }, 900);
+      });
+    }, { rootMargin: "100000px 0px -6% 0px", threshold: .04 });
+    const all = [...view.querySelectorAll(REVEAL)].filter(el => !el.parentElement.closest(REVEAL) && !el.closest(".drawer"));
+    const below = fresh ? all : all.filter(el => el.getBoundingClientRect().top > innerHeight);   // read every position before writing any class
+    below.forEach(el => el.classList.add("rv"));
+    below.forEach(el => io.observe(el));
+  }
 
   function onScroll() {
     const max = document.documentElement.scrollHeight - innerHeight;
@@ -40,9 +116,11 @@ window.Motion = (() => {
   }
   document.addEventListener("scroll", e => { if (e.target.classList?.contains("strip")) edges(e.target); }, true);
 
-  function after() {
-    chromeHeight(); navInk();
-    onScroll();
+  function after(view, fresh) {
+    chromeHeight(); navInk(); onScroll();
+    if (reduced() || document.body.classList.contains("is-story")) return;
+    if (fresh) view.querySelectorAll("h1.title").forEach(headline);
+    reveal(view, fresh);
   }
-  return { after, navInk, reduced, onScroll: queue };
+  return { after, turn, navInk, splitWords, countUp, reduced, onScroll: queue };
 })();
