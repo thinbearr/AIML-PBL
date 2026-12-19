@@ -11,8 +11,8 @@ PAGES.tool.render = async (v, token) => {
   }
   window.HEADPAGE = null;
   const want = new URLSearchParams((location.hash.split("?")[1]) || "").get("s");
-  if (want && $("#sec-" + want) && token === _routeToken) setTimeout(() => $("#sec-" + want).scrollIntoView({ behavior: "smooth", block: "start" }), 120);
-  toolSpy();
+  if (want && $("#sec-" + want) && token === _routeToken) $("#sec-" + want).scrollIntoView({ behavior: "instant", block: "start" });
+  if (token === _routeToken) toolSpy();
 };
 
 /* Re-run the results section after a new inventory is loaded (the other sections do not depend on it). */
@@ -41,5 +41,6 @@ document.addEventListener("click", e => {
   const a = e.target.closest("a[href^='#/']"); if (!a || !$("#sec-upload")) return;
   const m = /^#\/(upload|planner|proof|impact|evidence)$/.exec(a.getAttribute("href")) || /^#\/tool\?s=(\w+)$/.exec(a.getAttribute("href"));
   if (!m || !$("#sec-" + m[1])) return;
-  e.preventDefault(); $("#sec-" + m[1]).scrollIntoView({ behavior: "smooth", block: "start" });
+  e.preventDefault(); history.pushState(null, "", plannerLink("tool",{s:m[1]}));
+  $("#sec-" + m[1]).scrollIntoView({ behavior: Motion.reduced() ? "instant" : "smooth", block: "start" });
 });

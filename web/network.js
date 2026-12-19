@@ -69,7 +69,7 @@ PAGES.network.render = async (view, token) => {
       const prior=plan, covered=new Set(prior.hosts.filter(h=>h.patched).map(h=>h.i));
       const added=new Set(next.hosts.filter(h=>h.patched && !covered.has(h.i)).map(h=>h.i));
       const lost=next.hosts.filter(h=>!h.patched && covered.has(h.i)).length;
-      plan=next;ST.pct=next.pct;ST.plan=next;ST.strategies=null;solving=false;
+      plan=next;ST.pct=next.pct;writePlannerQuery(true);ST.plan=next;ST.strategies=null;solving=false;
       map.update(next.hosts,added);highlight(next.hosts.find(h=>h.i===selected?.i));totals();
       status.textContent=`Compared with ${budgetPercent(prior.pct)}%: ${signed(next.cost_used-prior.cost_used)} h used, ${signed(next.risk_removed_pct-prior.risk_removed_pct)} percentage points of risk removed. ${added.size} newly covered hosts${lost?`, ${lost} lost coverage`:""}.`;
     } catch(error) {

@@ -40,9 +40,9 @@ const ic = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" f
 
 const bulletinMark = '<img src="/bulletin-mark.svg" width="24" height="24" alt="">';
 
-async function api(path, params = {}, method = "GET") {
+async function api(path, params = {}, method = "GET", signal) {
   const u = new URL(path, location.origin);
-  const options = {method};
+  const options = {method, signal};
   if (method === "POST") {
     options.headers = {"Content-Type": "application/json"};
     options.body = JSON.stringify(params);
@@ -60,6 +60,39 @@ const budgetPercent = value => Number(value.toFixed(2)).toString();
 const planParams = () => ({ strategy: ST.strategy, pct: ST.pct, dt: ST.dt, deps: ST.deps ? 1 : 0, ext: ST.ext ? 1 : 0,
   batch_dt: ST.batchDt ? 1 : 0, robust_sigma: ST.robustSigma, ha_groups: ST.haGroups ? 1 : 0, obj3: ST.obj3 ? 1 : 0,
   inventory_id:ST.meta.inventory_id });
+const plannerKeys = {pct:"pct", strategy:"strategy", dt:"dt", deps:"deps", ext:"ext",
+  batch_dt:"batchDt", robust_sigma:"robustSigma", ha_groups:"haGroups", obj3:"obj3", hindsight:"hindsight"};
+function plannerQuery() {
+  const qs = new URLSearchParams();
+  for (const [key, prop] of Object.entries(plannerKeys)) qs.set(key, typeof ST[prop] === "boolean" ? Number(ST[prop]) : ST[prop]);
+  return qs;
+}
+function readPlannerQuery(qs) {
+  for (const [key, prop] of Object.entries(plannerKeys)) {
+    if (!qs.has(key)) continue;
+    const value = qs.get(key), number = Number(value);
+    if (prop === "strategy") { if (Object.hasOwn(STRAT, value)) ST[prop] = value; }
+    else if (typeof ST[prop] === "boolean") { if (value === "0" || value === "1") ST[prop] = value === "1"; }
+    else if (Number.isFinite(number) && value.trim() !== "") {
+      if (prop === "pct") ST.pct = Math.min(40, Math.max(5, +number.toFixed(2)));
+      if (prop === "dt") ST.dt = Math.min(60, Math.max(5, Math.round(number)));
+      if (prop === "robustSigma") ST.robustSigma = number === .2 ? .2 : 0;
+    }
+  }
+}
+function writePlannerQuery(push = false) {
+  const [path, rest = ""] = location.hash.split("?");
+  const qs = new URLSearchParams(rest);
+  for (const [key, value] of plannerQuery()) qs.set(key, value);
+  if (path === "#/tool" && push) qs.set("s","planner");
+  const next = path + "?" + qs.toString();
+  if (next !== location.hash) history[push ? "pushState" : "replaceState"](null, "", next);
+}
+const plannerLink = (path, params = {}) => {
+  const qs = plannerQuery();
+  for (const [key, value] of Object.entries(params)) qs.set(key, value);
+  return "#/" + path + "?" + qs.toString();
+};
 const debounce = (f, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const pc = (v, d = 1) => nf(v, d) + "%";
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 2600); }
@@ -215,18 +248,19 @@ function closeDrawer(instant=false) {
 }
 function table(host, rows, cols, o = {}) {
   /* cols: {k,label,num,fmt,sort}; o:{pageSize,onRow,selKey,sortKey,desc,empty} */
-  let sortKey = o.sortKey || cols[0].k, desc = o.desc ?? true, page = 0; const size = o.pageSize || 12;
+  let sortKey = o.state?.sortKey || o.sortKey || cols[0].k, desc = o.state?.desc ?? o.desc ?? true, page = o.state?.page || 0; const size = o.pageSize || 12;
   const draw = () => {
     const c = cols.find(c => c.k === sortKey) || cols[0];
     const sorted = [...rows].sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (typeof x === "string" ? x.localeCompare(y) : x - y) * (desc ? -1 : 1); });
     const pages = Math.max(1, Math.ceil(sorted.length / size)); page = Math.min(page, pages - 1);
     const part = sorted.slice(page * size, page * size + size);
+    if (o.state) Object.assign(o.state,{sortKey,desc,page});
     host.innerHTML = `<div class="tw stack"><table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""} ${c.k === sortKey ? "sorted" : ""}" aria-sort="${c.k === sortKey ? (desc ? "descending" : "ascending") : "none"}" data-k="${c.k}"><button class="sort-btn">${c.label}${c.k === sortKey ? (desc ? " ↓" : " ↑") : ""}</button></th>`).join("")}</tr></thead>
-    <tbody>${part.length ? part.map((r, i) => `<tr ${o.onRow ? 'tabindex="0"' : ""} class="${o.onRow ? "click" : ""} ${o.selKey && r[o.selKey.k] === o.selKey.v ? "sel" : ""}" data-i="${rows.indexOf(r)}">${cols.map(c => `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k])}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${cols.length}" class="mut">${o.empty || "No rows"}</td></tr>`}</tbody></table></div>
+    <tbody>${part.length ? part.map((r, i) => `<tr ${o.onRow ? 'tabindex="0"' : ""} class="${o.onRow ? "click" : ""} ${o.selKey && r[o.selKey.k] === o.selKey.v ? "sel" : ""}" data-i="${rows.indexOf(r)}"${o.key ? ` data-row-key="${esc(r[o.key])}"` : ""}>${cols.map(c => `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k])}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${cols.length}" class="mut">${o.empty || "No rows"}</td></tr>`}</tbody></table></div>
     <div class="pager"><span>${sorted.length} rows</span><button class="btn ghost sm" data-p="-1" ${page === 0 ? "disabled" : ""}>‹ Prev</button><span>${page + 1} / ${pages}</span><button class="btn ghost sm" data-p="1" ${page >= pages - 1 ? "disabled" : ""}>Next ›</button></div>`;
     $$("th", host).forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortKey) desc = !desc; else { sortKey = k; desc = true; } const focus = th.contains(document.activeElement); draw(); if (focus) host.querySelector(`[data-k="${k}"] button`).focus(); });
     $$("[data-p]", host).forEach(b => b.onclick = () => { page += +b.dataset.p; draw(); });
-    if (o.onRow) $$("tbody tr.click", host).forEach(tr => tr.onclick = () => o.onRow(rows[+tr.dataset.i]));
+    if (o.onRow) $$("tbody tr.click", host).forEach(tr => tr.onclick = () => o.onRow(rows[+tr.dataset.i],tr));
   };
   draw();
 }
@@ -251,7 +285,7 @@ function buildShell() {
   const link = p => `<a class="pnav" data-page="${p.id}" href="${pageHref(p)}">${p.short || p.nav}</a>`;
   $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the overview">${bulletinMark}The Triage Bulletin</a>
     <nav class="strip primary" aria-label="Pages">${NAV.filter(p => !p.hidden && (p.part === "about" || p.virtual)).map(link).join("")}</nav>
-    <details class="morenav"><summary class="pnav">More</summary><div class="dd">${NAV.filter(p => p.hidden).map(link).join("")}</div></details>
+    <details class="morenav"><summary class="pnav">More</summary><div class="dd">${NAV.filter(p => p.hidden).map(link).join("")}<button class="pnav glossary-link" type="button">Glossary</button></div></details>
     <span class="grow"></span>
     <div class="tools"><button type="button" class="pill fx-search" aria-label="Search pages, hosts and CVEs" aria-keyshortcuts="Control+K">${ic("search", 18)}<span>Search</span><kbd>${/Mac|iPhone/.test(navigator.platform) ? "⌘" : "Ctrl"} K</kbd></button>
       <button type="button" class="pill" id="invpill" title="Generate a new network inventory"></button>
@@ -260,6 +294,7 @@ function buildShell() {
   buildNav(ST.part || "about");
   setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   $(".fx-search").onclick = () => window.FX?.openPalette();
+  $(".glossary-link").onclick = () => { $(".morenav").open = false; $(".morenav > summary").focus(); openGlossary(); };
   document.addEventListener("click", e => {
     const more = $(".morenav"); if (more?.open && !more.contains(e.target)) more.open = false;
     // a link to the page you are already on changes no hash, so take the reader back to its top
@@ -316,7 +351,13 @@ async function route(force) {
   if (!ST.meta) return;
   const id = (location.hash.replace(/^#\//, "") || "intro").split("?")[0];
   if (id === "home") { location.replace("#/intro"); return; }
-  if (["upload", "planner", "proof", "impact", "evidence"].includes(id)) { location.replace("#/tool?s=" + id); return; }
+  if (["upload", "planner", "proof", "impact", "evidence"].includes(id)) {
+    const qs = new URLSearchParams(location.hash.split("?")[1]); qs.set("s", id);
+    location.replace("#/tool?" + qs); return;
+  }
+  const query = new URLSearchParams(location.hash.split("?")[1]);
+  if (id === "tool" || id === "network" || id === "replay") readPlannerQuery(query);
+  if (id === "tool") writePlannerQuery();
   const page = PAGES[id] || PAGES.intro, tok = ++_routeToken;
   TT.hide();
   const section = page.id === "tool" ? "tool" : "about";
@@ -331,6 +372,7 @@ async function route(force) {
   // Replace immediately so navigation remains responsive while the page loads.
   const draw = () => {
     window.Story?.leave();
+    document.querySelector(".print-plan")?.remove();
     document.body.classList.toggle("is-story", page.id === "intro");
     v.innerHTML = `<div class="card"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
     if (!force) scrollTo({ top: 0 });

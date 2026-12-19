@@ -223,7 +223,9 @@ function BarChart(host, o) {
     const bar = S("rect",{x:0,y:0,width,height:17,fill,class:host.dataset.drawn?"":"ink-bar"},svg);
     const previous = previousWidths?.get(r.label);
     if (previous && previous !== width && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      bar.animate([{width:previous},{width}], {duration:420, easing:"cubic-bezier(.2,.8,.2,1)"});
+      const from = parseFloat(previous), to = parseFloat(width);
+      if (to > 0) bar.animate([{transform:`scaleX(${from/to})`},{transform:"scaleX(1)"}], {duration:350, easing:"cubic-bezier(.2,.8,.2,1)"});
+      else { bar.setAttribute("width",previous); const a = bar.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)"}],{duration:350,fill:"forwards"}); a.onfinish=()=>{bar.setAttribute("width",width);a.cancel()}; }
     }
     host._barWidths.set(r.label,width);
     if (r.err) {

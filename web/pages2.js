@@ -15,16 +15,48 @@ PAGES.planner.render = async v => {
       <button aria-pressed="${ST.robustSigma > 0}" class="toggle ${ST.robustSigma > 0 ? "on" : ""}" id="t-rob"><span>Robust budget guard<small>Chance-constrained σ=0.2 effort buffer (NSGA-II)</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.obj3}" class="toggle ${ST.obj3 ? "on" : ""}" id="t-obj3"><span>3-objective NSGA-II<small>Balance risk, effort &amp; downtime simultaneously</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.hindsight}" class="toggle ${ST.hindsight ? "on" : ""}" id="t-hind"><span>Hindsight (reveal later KEV)<small>Backtest outcomes — hidden by default</small></span><span class="sw"></span></button></div></aside>
-    <div id="pl-main" style="position:relative"></div></div>`;
-  const planner = $("#pl-main");
-  let seq = 0, filter = "", exps = new Set(["internet", "dmz", "internal"]);
+    <div><div id="pl-status" class="plan-status" role="status">Calculating plan…</div><div id="pl-main" style="position:relative"></div></div></div>`;
+  const planner = $("#pl-main",v);
+  writePlannerQuery();
+  let budgetGesture = false, printSettings = null;
+  let seq = 0, filter = "", request, refreshTimer, previousComparison = null, lastPlan = null;
+  const tableState = {}, status = $("#pl-status",v);
+  let exps = new Set(["internet", "dmz", "internal"]);
   const rerender = () => { if (ST.plan) drawMain(); if (ST.strategies) drawCompare(); };
   const refresh = async () => {
     if (!planner.isConnected) return;
-    const my = ++seq, params = planParams(); setBusy($("#pl-main"), true);
-    try { const plan = await api("/api/plan", params); if (my !== seq || !planner.isConnected) return; ST.plan = plan; ST.strategies = null; drawMain(); setBusy($("#pl-main"), false);
-      const st = await api("/api/strategies", params); if (my !== seq || !planner.isConnected) return; ST.strategies = st; drawCompare(); const pf = $("#pl-figs"); if (pf) pf.innerHTML = planFigs(); }
-    catch (e) { toast("Error: " + e.message); } finally { if (my === seq) setBusy($("#pl-main"), false); }
+    clearTimeout(refreshTimer);
+    request?.abort();
+    const controller = request = new AbortController();
+    const my = ++seq, params = planParams();
+    setBusy(planner, true); planner.setAttribute("aria-busy","true");
+    $("#print-plan")?.setAttribute("disabled","");
+    status.textContent = `Calculating ${STRAT[params.strategy].name} at ${budgetPercent(params.pct)}%…${lastPlan ? ` Showing the completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
+    const current = () => my === seq && planner.isConnected;
+    try {
+      const plan = await api("/api/plan", params, "GET", controller.signal);
+      if (!current()) return;
+      const prior = lastPlan;
+      lastPlan = ST.plan = plan; ST.strategies = null;
+      printSettings = {...params, hindsight:ST.hindsight};
+      drawMain();
+      const oldIds = new Set(prior?.plan.map(r=>r.patch_id)), newIds = new Set(plan.plan.map(r=>r.patch_id));
+      const added = plan.plan.filter(r=>!oldIds.has(r.patch_id)), removed = prior?.plan.filter(r=>!newIds.has(r.patch_id)) || [];
+      status.textContent = prior ? `${budgetPercent(plan.pct)}% plan · ${added.length} added · ${removed.length} removed · ${plan.n_selected} selected` : `${budgetPercent(plan.pct)}% plan · ${plan.n_selected} patches selected`;
+      setBusy(planner,false); planner.setAttribute("aria-busy","false");
+      const st = await api("/api/strategies",params,"GET",controller.signal);
+      if (!current()) return;
+      ST.strategies = st;
+      drawCompare(previousComparison);
+      previousComparison = st;
+      const pf = $("#pl-figs",planner);
+      if (pf) { const before = capturePlanMotion(pf); pf.innerHTML=planFigs(); animatePlanMotion(pf,before); }
+    } catch (e) {
+      if (current() && e.name !== "AbortError") {
+        status.textContent = `Could not update plan: ${e.message}${lastPlan ? `. Showing the completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
+        setBusy(planner,false); planner.setAttribute("aria-busy","false");
+      }
+    }
   };
   /* Headline figures; redrawn when the strategy comparison arrives so the CVSS-sorted reference appears. */
   const planFigs = () => {
@@ -47,6 +79,7 @@ PAGES.planner.render = async v => {
       fig({ kind: "cost", label: "Solve time", value: nf(p.runtime_s, 2), unit: "s", sub: `${esc(STRAT[p.strategy].name)} · topology ${esc(p.topology_source || "simulated")}` })], "tight");
   };
   const drawMain = () => {
+    const before = capturePlanMotion(planner);
     const p = ST.plan;
     const to = p.tradeoffs || [];
     const tradeoffCard = to.length > 1 ? `<div class="card mt"><div class="head"><div class="grow"><h3>Risk vs downtime within this budget</h3><div class="sub">3-objective NSGA-II kept these plans because none is beaten on both risk removed and downtime. The plan above removes the most risk; the others give up some risk for less downtime.</div></div></div>
@@ -55,9 +88,12 @@ PAGES.planner.render = async v => {
     $("#pl-main").innerHTML = `<div id="pl-figs">${planFigs()}</div>
     ${tradeoffCard}
     <div class="card mt" id="cmpcard"><div class="head"><div class="grow"><h3>How every strategy does at this budget</h3><div class="sub">Same inventory, same ${budgetPercent(p.pct)}% budget. Computing the full set (NSGA-II included) takes a moment the first time.</div></div></div><div id="cmp-body"><div class="skel" style="width:70%"></div></div></div>
-    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="waves-btn">Generate 3-wave schedule</button><button class="btn ghost sm" id="playbook" ${p.plan.length ? "" : "disabled"}>Remediation JSON</button><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div></div>
+    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="waves-btn">Generate 3-wave schedule</button><button class="btn ghost sm" id="playbook" ${p.plan.length ? "" : "disabled"}>Remediation JSON</button><button class="btn ghost sm" id="print-plan" ${p.plan.length ? "" : "disabled"}>Print plan</button><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div></div>
     <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div style="flex:1;min-width:200px"><input type="text" id="pl-q" aria-label="Filter by host or product" placeholder="Filter by host or product…" value="${esc(filter)}"></div><div class="chips" id="pl-ex">${["internet", "dmz", "internal"].map(e => `<button aria-pressed="${exps.has(e)}" class="chip ${exps.has(e) ? "on" : ""}" data-e="${e}">${e}</button>`).join("")}</div></div><div id="pl-table"></div><div id="waves-out" class="mt"></div></div>`;
     drawTable();
+    animatePlanMotion(planner,before);
+    if (printSettings) renderPrintPlan(p,printSettings);
+    $("#print-plan").onclick = () => window.print();
     $("#pl-q").oninput = debounce(e => { filter = $("#pl-q").value.toLowerCase(); drawTable(); }, 150);
     $$("#pl-ex .chip").forEach(c => c.onclick = () => { exps.has(c.dataset.e) ? exps.delete(c.dataset.e) : exps.add(c.dataset.e); press(c, !c.classList.contains("on")); drawTable(); });
     $("#csv").onclick = () => { if (!p.plan.length) return; const cols = Object.keys(p.plan[0]); const csv = [cols.join(",")].concat(p.plan.map(r => cols.map(k => JSON.stringify(r[k])).join(","))).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "patch_plan.csv"; a.click(); };
@@ -66,7 +102,8 @@ PAGES.planner.render = async v => {
       const box = $("#waves-out"), btn = $("#waves-btn");
       btn.disabled = true; btn.textContent = "Scheduling waves…";
       try {
-        const w = await api("/api/waves", planParams());
+        const w = await api("/api/waves", printSettings);
+        if (!box.isConnected) return;
         box.innerHTML = `<h3>Three-wave rollout schedule</h3><p class="sub">Each wave gets its own share of the total patch hours and picks only patches not done in an earlier wave. Risk added is the share of the initial modelled risk that the wave removes.</p>
           <div class="grid g3 mt">${w.waves.map(wv => `<div class="card flat"><div class="kick" style="margin-bottom:4px">Own budget: ${nf(wv.budget_frac * 100, 0)}% of total hours</div><h4>${esc(wv.label)}</h4>
             ${figs([fig({ kind: "plan", label: "Risk added", value: "+" + nf(wv.risk_removed_pct, 1), unit: "%", note: "" }), fig({ kind: "cost", label: "Effort", value: nf(wv.cost_used, 1), unit: "h", sub: `downtime ${nf(wv.downtime_used, 1)} h`, note: "" })], "tight")}
@@ -85,9 +122,9 @@ PAGES.planner.render = async v => {
       { k: "benefit", label: "Benefit", num: 1, fmt: v => `<b>${nf(v, 2)}</b>` }, { k: "cost", label: "Cost h", num: 1, fmt: (v, r) => `${nf(v, 1)}${r.effort_source && r.effort_source !== "estimate" ? ` <span class="tag good" title="effort from the uploaded inventory">${esc(r.effort_source)}</span>` : ""}` }, { k: "ratio", label: "Benefit/cost", num: 1, fmt: v => nf(v, 2) },
       { k: "top_p", label: "Riskiest CVE", fmt: (v, r) => `<span class="mono small cve">${r.top_cve}</span><br><span class="mut small">p = ${nf(v, 2)}</span>` },
       { k: "exploited", label: "Hindsight", num: 1, fmt: (v,r) => ST.hindsight ? (r.unobservable ? `${v} later KEV · ${r.unobservable} not yet observable` : v ? `<span class="tag bad">${v} later KEV</span>` : '<span class="mut">–</span>') : '<span class="mut">·</span>' }],
-      { sortKey: "benefit", pageSize: 10, onRow: r => openPatch(r), empty: "No patches match the filter." });
+      { sortKey: "benefit", pageSize: 10, key:"patch_id", state:tableState, onRow: openPatch, empty: "No patches match the filter." });
   };
-  const drawCompare = () => {
+  const drawCompare = previous => {
     const c = $("#cmp-body"); if (!c) return; const st = ST.strategies;
     const rows = (k, f) => st.map(s => ({ label: STRAT[s.strategy].name, value: s[k], color: STRAT[s.strategy].color, hi: s.strategy === ST.strategy }));
     const by = k => st.find(s => s.strategy === k), cov = k => by(k) && by(k).exposure_coverage_pct;
@@ -100,17 +137,25 @@ PAGES.planner.render = async v => {
     c.innerHTML = verdict + `<div class="grid ${ST.hindsight || ST.ext ? "g2" : ""}" style="gap:26px"><div><h3 style="font-size:18px">Modelled risk removed</h3><div id="cb1"></div></div>
       ${ST.hindsight ? `<div><h3 style="font-size:18px">Exposures to later-exploited CVEs patched <span class="tag amb">hindsight</span></h3><div id="cb2"></div></div>` : ""}${ST.ext ? `<div><h3 style="font-size:18px">Attack-path-aware risk removed</h3><div id="cb3"></div></div>` : ""}</div>
       <p class="small mut" style="margin:10px 0 0">${ST.hindsight ? `Hindsight on: the right-hand chart is the backtest metric — the share of host/product exposures to a CVE that really entered KEV later which the plan fixes. Labels come from ${REAL() ? "the real CISA KEV catalog" : "the synthetic study"}.` : "The model's own view of risk. Turn on Hindsight to check it against what attackers actually exploited."}</p>`;
-    BarChart($("#cb1"), { max: 100, fmt: v => pc(v, 1), rows: rows("risk_removed_pct") });
-    if (ST.hindsight) BarChart($("#cb2"), { max: 100, fmt: v => pc(v, 1), rows: rows("exposure_coverage_pct") });
-    if (ST.ext) BarChart($("#cb3"), { max: 100, fmt: v => pc(v, 1), rows: rows("ext_removed_pct") });
+    const comparisonChart = (id,key) => {
+      const host = $(id);
+      if (previous) host._barWidths = new Map(previous.map(s=>[STRAT[s.strategy].name, s[key]+"%"]));
+      BarChart(host,{max:100,fmt:v=>pc(v,1),rows:rows(key)});
+    };
+    comparisonChart("#cb1","risk_removed_pct");
+    if (ST.hindsight) comparisonChart("#cb2","exposure_coverage_pct");
+    if (ST.ext) comparisonChart("#cb3","ext_removed_pct");
   };
-  const openPatch = async r => {
+  const openPatch = async (r,origin) => {
     openDrawer(`Patch #${r.patch_id} · ${r.exposure}`, `${r.product} on ${r.host}`, `<div class="skel" style="width:60%"></div>`);
     const drawerBody = $("#db"), pending = drawerBody.firstElementChild, plan = ST.plan;
-    const d = await api("/api/patch", { id: r.patch_id, inventory_id: plan.inventory_id }), p = d.patch;
+    let d;
+    try { d = await api("/api/patch", {id:r.patch_id,inventory_id:plan.inventory_id}); }
+    catch (error) { if (pending.isConnected) drawerBody.textContent = error.message; return; }
+    const p = d.patch;
     if (!pending.isConnected || !$("#drawer").classList.contains("open")) return;
-    const path = new URLSearchParams({host:r.host, patch:r.patch_id});
-    drawerBody.innerHTML = `<a class="btn ghost" href="#/network?${path}">Follow this patch on the map</a>
+    const path = plannerLink("network",{...printSettings,hindsight:Number(printSettings.hindsight),host:r.host,patch:r.patch_id});
+    drawerBody.innerHTML = `<a class="btn ghost" href="${esc(path)}">Follow this patch on the map</a>
       <p class="callout mt">${STRAT[plan.strategy].name} selected this patch in the ${nf(plan.pct)}% budget plan. It covers ${d.n_total_cves} CVEs for ${nf(p.cost,1)} hours, with ${nf(r.ratio,2)} units of modelled benefit per hour.</p>
       ${d.requires ? `<p class="callout mt">${ic("lock", 15)} <b>Prerequisite:</b> patch #${d.requires.patch_id} (${esc(d.requires.product)}) must also be in the plan; with dependencies on, the planner never selects this patch without it.</p>` : ""}
       ${r.mitigation || r.service_group ? `<p class="small mut mt">${r.mitigation ? `Mitigation in place: <b>${esc(r.mitigation)}</b>` : ""}${r.mitigation && r.service_group ? " · " : ""}${r.service_group ? `service group <b>${esc(r.service_group)}</b>` : ""}</p>` : ""}
@@ -121,17 +166,38 @@ PAGES.planner.render = async v => {
       <div class="formula" style="font-size:15px">benefit = <em>${p.criticality}</em> × <em>${ST.meta.weights[p.exposure]}</em> × (1 − Π(1 − p_exploit × impact))<br>= <b>${nf(d.formula.benefit ?? d.formula.sum_risk, 2)}</b>: the chance at least one of ${d.n_total_cves} CVEs is exploited (mean p ${nf(d.formula.p_mean, 3)})<br>cost = ${nf(p.cost, 1)} h = effort${d.formula.base_hours != null ? ` ${nf(d.formula.base_hours, 1)} h` : ""} + downtime penalty${d.formula.downtime_penalty != null ? ` ${nf(d.formula.downtime_penalty, 1)}` : ""} × downtime ${nf(p.downtime ?? 0, 1)} h × criticality ${p.criticality}${d.formula.aggregation ? `<br><span class="mut">rule: ${esc(d.formula.aggregation)}</span>` : ""}</div>
       <h3 class="mt">Highest-risk CVEs removed</h3><div class="tw" style="max-height:340px"><table><thead><tr><th>CVE</th><th class="num">p</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">risk</th>${ST.hindsight ? "<th>KEV later</th>" : ""}</tr></thead><tbody>${d.cves.map(c => `<tr><td class="mono small">${c.cve_id}</td><td class="num"><b>${nf(c.p_exploit, 2)}</b></td><td class="num">${nf(c.cvss, 1)}</td><td class="num">${nf(c.epss, 2)}</td><td class="num">${nf(c.risk, 2)}</td>${ST.hindsight ? `<td>${c.kev_later == null ? "Not yet observable" : c.kev_later ? '<span class="tag bad">yes</span>' : '<span class="mut">–</span>'}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   };
-  const ch = f => () => { f(); debounced(); }; const debounced = debounce(refresh, 280);
-  $("#pct").oninput = ch(() => { ST.pct = +$("#pct").value; $("#v-pct").textContent = budgetPercent(ST.pct); });
-  $("#dt").oninput = ch(() => { ST.dt = +$("#dt").value; $("#v-dt").textContent = ST.dt; });
-  $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); refresh(); });
-  $("#t-deps").onclick = e => { ST.deps = !ST.deps; press(e.currentTarget, ST.deps); refresh(); };
-  $("#t-ext").onclick = e => { ST.ext = !ST.ext; press(e.currentTarget, ST.ext); refresh(); };
-  $("#t-batch").onclick = e => { ST.batchDt = !ST.batchDt; press(e.currentTarget, ST.batchDt); refresh(); };
-  $("#t-ha").onclick = e => { ST.haGroups = !ST.haGroups; press(e.currentTarget, ST.haGroups); refresh(); };
-  $("#t-rob").onclick = e => { ST.robustSigma = ST.robustSigma > 0 ? 0 : 0.2; press(e.currentTarget, ST.robustSigma > 0); refresh(); };
-  $("#t-obj3").onclick = e => { ST.obj3 = !ST.obj3; press(e.currentTarget, ST.obj3); refresh(); };
-  $("#t-hind").onclick = e => { ST.hindsight = !ST.hindsight; press(e.currentTarget, ST.hindsight); rerender(); };
+  const changed = (deferred = false) => {
+    ++seq;
+    request?.abort(); clearTimeout(refreshTimer);
+    setBusy(planner,true); planner.setAttribute("aria-busy","true");
+    status.textContent = `Calculating ${budgetPercent(ST.pct)}% plan…${lastPlan ? ` Showing completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
+    $("#print-plan")?.setAttribute("disabled","");
+    document.querySelector(".print-plan")?.remove();
+    writePlannerQuery(!deferred || !budgetGesture);
+    if (deferred) { budgetGesture = true; refreshTimer = setTimeout(refresh,180); }
+    else refresh();
+  };
+  for (const [id,prop] of [["pct","pct"],["dt","dt"]]) {
+    const input = $("#"+id);
+    input.oninput = () => {
+      ST[prop] = prop === "pct" ? +Number(input.value).toFixed(2) : +input.value;
+      $("#v-"+id).textContent = budgetPercent(ST[prop]);
+      changed(true);
+    };
+    input.onchange = () => { budgetGesture = false; };
+  }
+  $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); changed(); });
+  for (const [id,prop] of [["deps","deps"],["ext","ext"],["batch","batchDt"],["ha","haGroups"],["rob","robustSigma"],["obj3","obj3"]]) {
+    $("#t-"+id).onclick = e => {
+      ST[prop] = prop === "robustSigma" ? (ST[prop] ? 0 : .2) : !ST[prop];
+      press(e.currentTarget,Boolean(ST[prop])); changed();
+    };
+  }
+  $("#t-hind").onclick = e => {
+    ST.hindsight = !ST.hindsight; press(e.currentTarget, ST.hindsight); writePlannerQuery(true);
+    if (printSettings) printSettings.hindsight = ST.hindsight;
+    if (!planner.classList.contains("busy")) rerender();
+  };
   refresh();
 };
 
@@ -160,6 +226,7 @@ PAGES.pareto.render = async v => {
     clearTimeout(replay?.timer); replay = null;
     try {
       const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id });
+      if (!btn.isConnected) return;
       const n = d.snapshots.length, total = d.total, player = $("#o-player"), scrub = $("#o-scrub"), playBtn = $("#o-play");
       const run = replay = { timer: 0, playing: false, finished: false };
       const draw = i => { const s = d.snapshots[i], last = i === n - 1;

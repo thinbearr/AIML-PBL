@@ -254,3 +254,26 @@ button.opt.on{box-shadow:inset 3px 0 var(--acc);background:var(--acc-soft)}
   .fx-pal-field input{width:100%;min-width:0}
 }
 @media(pointer:coarse){.pill,.iconbtn,.chip,.seg button,.tabs button{min-height:40px}}
+
+.glossary-link{width:100%;border:0;background:none;text-align:left}
+.glossary dt{font-weight:600;color:var(--ink);margin:0 0 4px}
+.glossary dd{margin:0 0 20px;color:var(--ink2)}
+.print-plan{display:none}
+@media print{
+  @page{margin:14mm}
+  body:has(.print-plan)>:not(.print-plan){display:none!important}
+  body:has(.print-plan){background:white;color:black;font:10pt/1.4 var(--sans)}
+  .print-plan{display:block}
+  .print-plan h1{font-size:22pt;margin:0 0 8pt}
+  .print-plan h2{font-size:14pt;margin:14pt 0 4pt}
+  .print-plan table{width:100%;border-collapse:collapse;color:black;font-size:9pt}
+  .print-plan th,.print-plan td{background:white;color:black;padding:5pt;border-bottom:1px solid #aaa;text-align:left}
+  .print-plan thead{display:table-header-group}
+  .print-plan tr{break-inside:avoid}
+}
+
+.plan-status{padding:10px 14px;margin:0 0 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--ink2);font-size:14px;min-height:44px}
+.plan-status:has(+[aria-busy=true]){border-left:3px solid var(--acc)}
+.leaving-patch{position:fixed;z-index:35;pointer-events:none;table-layout:fixed;background:var(--surface);color:var(--ink2);border:1px solid var(--line2);overflow:hidden}
+.leaving-patch td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb svg rect{transform-box:fill-box;transform-origin:left center}
