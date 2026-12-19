@@ -181,8 +181,8 @@ function flyDrawer(closing) {
   if (!drawerMarker?.isConnected || Motion.reduced()) return null;
   const start = drawerMarker.getBoundingClientRect(), end = drawer.getBoundingClientRect();
   if (!start.width || !end.width) return null;
-  const marker = {transform:`translate(${start.left-end.left}px,${start.top-end.top}px) scale(${start.width/end.width},${start.height/end.height})`,opacity:.45,borderRadius:"24px"};
-  const sheet = {transform:"none",opacity:1,borderRadius:"0"};
+  const marker = {transform:`translate(${start.left-end.left}px,${start.top-end.top}px) scale(${start.width/end.width},${start.height/end.height})`,opacity:.45};
+  const sheet = {transform:"none",opacity:1};
   return drawer.animate(closing ? [sheet,marker] : [marker,sheet], {
     duration:closing ? 270 : 390,easing:"cubic-bezier(.2,.75,.22,1)"
   });
@@ -266,13 +266,22 @@ function buildShell() {
     const a = e.target.closest('a[href="#/intro"]'); if (a && document.body.classList.contains("is-story")) { e.preventDefault(); scrollTo({ top: 0, behavior: Motion.reduced() ? "auto" : "smooth" }); }
   });
   $("#skip").onclick = e => { e.preventDefault(); $("#view").focus(); };
+  $("#invpill").setAttribute("aria-label", "Generate a network inventory");
   $("#invpill").onclick = openInventoryModal;
   $("#dx").onclick = closeDrawer; $("#scrim").onclick = closeDrawer;
   document.addEventListener("keydown", e => {
     if (e.target.matches("tr.click") && ["Enter", " "].includes(e.key)) {
       e.preventDefault(); e.target.click();
     }
-    if (e.key === "Escape") closeDrawer();
+    if (e.key === "Escape" && ($(".drawer.open") || $(".modal.on"))) closeDrawer();
+    const dialog = $(".drawer.open") || $(".modal.on");
+    if (dialog && e.key === "Tab") {
+      const stops = $$('a[href],button,input,select,textarea,summary,[tabindex="0"]', dialog)
+        .filter(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      const first = stops[0], last = stops.at(-1);
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    }
   });
 }
 function updatePill() {
@@ -319,21 +328,19 @@ async function route(force) {
   window.Motion?.navInk();
   const v = $("#view");
   let rendered;
-  // The page turn waits briefly for the new page so it usually turns onto content, not the skeleton.
+  // Replace immediately so navigation remains responsive while the page loads.
   const draw = () => {
     window.Story?.leave();
     document.body.classList.toggle("is-story", page.id === "intro");
-    v.style.animation = "none"; void v.offsetWidth; v.style.animation = "";
     v.innerHTML = `<div class="card"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
     if (!force) scrollTo({ top: 0 });
     rendered = Promise.resolve().then(() => page.render(v, tok)).catch(e => {
       if (tok === _routeToken) v.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="mut">${esc(e.message)}</p></div>`;
       console.error(e);
     });
-    return Promise.race([rendered, new Promise(r => setTimeout(r, 450))]);
+    return rendered;
   };
-  await (window.FX ? FX.pageTurn(page.id, draw) : draw());
-  await rendered;
+  await draw();
   if (tok !== _routeToken) return;
   if (page.hidden) {
     $("#view .sectionhead")?.insertAdjacentHTML("afterend", '<div class="pagelinks"><a class="btn ghost sm" href="#/planner">Return to planner</a></div>');
@@ -342,23 +349,7 @@ async function route(force) {
   if (page.id === "planner") {
     $("#view .sectionhead")?.insertAdjacentHTML("afterend", `<div class="pagelinks">${["network","replay","upload","pareto","evidence"].map(id=>`<a class="btn ghost sm" href="#/${id}">${PAGES[id].nav}</a>`).join("")}</div>`);
   }
-  if (window.Motion) window.Motion.after(v, page); else animateNumbers(v);   // Motion counts numbers up as they scroll into view
-}
-function animateNumbers(view) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  for (const el of view.querySelectorAll(".v mark,.v:not(:has(*))")) {
-    const original = el.textContent, match = /^([\d,]+(?:\.\d+)?)(.*)$/.exec(original);
-    if (!match) continue;
-    const end = Number(match[1].replaceAll(",","")), decimals = (match[1].split(".")[1] || "").length;
-    const start = performance.now();
-    const tick = time => {
-      if (!el.isConnected) return;
-      const fraction = Math.min(1,(time-start)/550);
-      el.textContent = fraction === 1 ? original : nf(end*fraction,decimals)+match[2];
-      if (fraction < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
+  window.Motion?.after(v, page);
 }
 window.addEventListener("hashchange", () => route());
 

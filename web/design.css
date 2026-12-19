@@ -45,10 +45,6 @@
 .fig.k-input{--k:var(--k-input)}
 a.fig:hover .fig-label,summary:hover .fig-label{text-decoration:underline;text-underline-offset:3px}
 .fig.flat{background:var(--bg2)}
-@media (prefers-reduced-motion:no-preference){
-  .fig-meter>i{animation:fig-fill .9s cubic-bezier(.2,.8,.2,1) both}
-}
-@keyframes fig-fill{from{width:0}}
 .kpi .v{font-family:var(--fig-face);font-weight:500;letter-spacing:-.03em}
 .figband{margin:0 0 24px}
 .figband .figs{gap:0;border:1px solid var(--line);background:var(--surface)}

@@ -1,14 +1,5 @@
 /* Scroll reveals, the headline word reveal, reading progress and route fades. All of it is off under prefers-reduced-motion. */
 .progress{height:1px;margin-top:-1px;background:transparent}
 .progress i{display:block;height:100%;background:var(--ink2);transform:scaleX(0);transform-origin:left;will-change:transform}
-.rv{opacity:0;translate:0 12px;transition:opacity .5s var(--ease),translate .5s var(--ease)}
-.rv.in,.rv:focus-within{opacity:1;translate:none}
-h1.title.split .hw-mask{display:inline-block;overflow:hidden;vertical-align:bottom;padding-bottom:.12em;margin-bottom:-.12em}
-h1.title.split .hw{display:inline-block;animation:word-up .5s var(--ease) both;animation-delay:calc(var(--i) * 40ms)}
-@keyframes word-up{from{transform:translateY(105%)}}
-.view{animation:page-in .3s var(--ease)}
 @keyframes page-in{from{opacity:0}}
 @keyframes fade-up{from{opacity:0;transform:translateY(8px)}}
-@media(prefers-reduced-motion:reduce){
-  .rv{opacity:1;translate:none}
-}

@@ -12,7 +12,7 @@ a,.textlink{color:var(--acc);text-underline-offset:4px}
 .kick,.figure-label,.l{font:500 12px/1.5 var(--sans)}
 .figure-label span{color:var(--line2);margin:0 5px}
 .grow{flex:1}
-.view{max-width:1510px;padding:34px clamp(16px,3vw,48px) 70px;margin:auto;animation:fade .15s ease-out}
+.view{max-width:1510px;padding:34px clamp(16px,3vw,48px) 70px;margin:auto}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 h1,h2,h3,h4,p,figure{margin-top:0}
 h1,h2,h3,.step b{font-family:var(--sans);letter-spacing:-.035em;line-height:1.12}
@@ -170,11 +170,9 @@ svg .axl{stroke:var(--line2)}
 .card:has(>.tw,>div>.tw):not(:has(.hb))::before{counter-increment:ledger;content:"TABLE " counter(ledger)}
 .kpi{counter-increment:note}
 .kpi .s::before{content:counter(note);font:10px var(--mono);vertical-align:super;margin-right:3px}
-.ink-stroke{stroke-dasharray:1;animation:draw .6s ease-out}
-.ink-bar{transform-origin:left;animation:bar-draw .6s ease-out}
+.ink-stroke{stroke-dasharray:1}
+.ink-bar{transform-origin:left}
 .annotation{font:15px var(--sans)}
-@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-@keyframes bar-draw{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 #criteria{padding:0;list-style:none;margin:8px 0}
 #criteria li{border-top:1px solid var(--line);padding:6px 0}
 #criteria b{display:inline-block;width:22px}

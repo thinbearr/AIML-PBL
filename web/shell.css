@@ -218,3 +218,39 @@ button.opt{padding-inline:12px}
 .fx-map-actions .seg button[aria-pressed=true],.fx-map-actions .seg button[aria-pressed=true]:hover{background:var(--map-ink);border-color:var(--map-ink);color:var(--map)}
 .formula em{font-style:normal;font-weight:500}
 .drawer .figs>:nth-child(odd):last-child{grid-column:1/-1}
+
+/* Consistent controls, readable figures and responsive content. */
+:root{--k-plan:var(--acc);--k-watch:var(--ink2);--radius:12px;--radius-control:8px;--attack-text:var(--surface)}
+:root[data-theme=dark]{--k-plan:var(--acc);--k-watch:var(--ink2);--attack-text:var(--deep)}
+.card,.fig,.fig.hero{border-radius:var(--radius)}
+.btn,.chip,.iconbtn,.pill{border-radius:var(--radius-control)}
+.btn.ghost,.chip,.iconbtn{background:var(--surface)}
+.btn.ghost:hover,.chip:hover,.iconbtn:hover{background:var(--bg2)}
+.btn:disabled,button:disabled{cursor:default}
+.btn:focus-visible,.chip:focus-visible,.pill:focus-visible,summary:focus-visible{outline-offset:3px}
+button.opt.on{box-shadow:inset 3px 0 var(--acc);background:var(--acc-soft)}
+.fig-value{flex-wrap:wrap;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.fig-kind{white-space:normal;overflow:visible}
+.fig-sub,.caption,.sub{overflow-wrap:anywhere}
+.fig-meter>i{transform-origin:left center}
+.tw{border:1px solid var(--line);border-radius:8px}
+.tw table{margin:0}
+.tw:focus-visible{outline-offset:2px}
+.breach-btn.btn{color:var(--attack-text)}
+.drawer,.modal{overscroll-behavior:contain}
+.drawer .dh>div{min-width:0}
+.drawer-title,.drawer h2{overflow-wrap:anywhere}
+#toast{max-width:calc(100vw - 32px);width:max-content;text-align:center}
+.skel{border-radius:4px}
+.busy{opacity:1}
+:where(.view,.drawer) :is(p,h1,h2,h3,h4,li){overflow-wrap:break-word}
+@media(max-width:680px){
+  .figs.tight{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+  .fig-value{font-size:clamp(25px,7vw,34px)}
+  .fig.hero .fig-value{font-size:clamp(31px,9vw,42px)}
+  .fig-value .of{font-size:.5em}
+  .btn,.chip,.seg button,.tabs button{min-height:38px;white-space:normal}
+  .head .btn{max-width:100%}
+  .fx-pal-field input{width:100%;min-width:0}
+}
+@media(pointer:coarse){.pill,.iconbtn,.chip,.seg button,.tabs button{min-height:40px}}

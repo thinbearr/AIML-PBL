@@ -3,20 +3,6 @@ window.FX = (() => {
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const root = document.documentElement;
 
-  /* ---------------- page turns (View Transitions API) ---------------- */
-  const order = id => NAV.findIndex(p => p.id === id);
-  let current = null;
-  async function pageTurn(id, update) {
-    const previous = current;
-    current = id;
-    if (!document.startViewTransition || reduced() || previous === null || previous === id) { await update(); return; }
-    root.dataset.turn = order(id) >= order(previous) ? "forward" : "back";
-    const transition = document.startViewTransition(update);
-    transition.ready.catch(() => {});                                        // a quicker second click skips this animation; the page still changes
-    transition.finished.catch(() => {}).finally(() => { if (current === id) delete root.dataset.turn; });
-    try { await transition.updateCallbackDone; } catch (e) { console.error(e); }
-  }
-
   /* ---------------- result tags ---------------- */
   /* A short verdict under the thing it judges ("Contained", "Patch", "Gap 2%"). Replaces the previous one. */
   function stamp(host, text, kind = "bad") {
@@ -133,5 +119,5 @@ window.FX = (() => {
     else if (e.key === "/" && !isTyping(e.target) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); }
   });
 
-  return {pageTurn, stamp, reduced, openPalette};
+  return {stamp, reduced, openPalette};
 })();
