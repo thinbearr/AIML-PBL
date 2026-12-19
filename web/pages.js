@@ -1,11 +1,11 @@
 /* Story pages 1-5. (pages2.js holds 6-11.) */
 const NAV = [
-  { id: "home", n: 1, nav: "The problem", part: "about" },
+  { id: "intro", n: 1, nav: "Overview", part: "about" },
   { id: "model", n: 2, nav: "Risk model", part: "about" },
-  { id: "network", n: 3, nav: "Network & risk", part: "about" },
-  { id: "pareto", n: 4, nav: "Optimizer lab", part: "about" },
-  { id: "roadmap", n: 5, nav: "Limits & roadmap", part: "about" },
-  { id: "tool", n: 0, nav: "Use the tool", part: "tool", virtual: true },
+  { id: "network", n: 3, nav: "Network & risk", short: "Network", part: "about" },
+  { id: "pareto", n: 4, nav: "Optimizer lab", short: "Optimizers", part: "about" },
+  { id: "roadmap", n: 5, nav: "Limits & roadmap", short: "Limits", part: "about" },
+  { id: "tool", n: 0, nav: "Use the tool", short: "Planner tool", part: "tool", virtual: true },
   { id: "upload", n: 1, nav: "Upload inventory", part: "tool" },
   { id: "planner", n: 2, nav: "Results & ranking", part: "tool" },
   { id: "impact", n: 3, nav: "Model impact", part: "tool" },
@@ -69,13 +69,13 @@ PAGES.pipeline.render = v => {
     STAGE_LIST.forEach((s, i) => {
       const x = 6 + i % columns * (bw + gap), row = S("g",{transform:`translate(0 ${Math.floor(i/columns)*176})`},svg);
       const g = S("g", { class: "stage", "data-id": s.id,role:"button",tabindex:0 }, row);
-      S("rect", { x, y: 18, width: bw, height: 120, rx: 1, fill: "var(--surface2)", stroke: "var(--line2)", "stroke-width": 1.2 }, g);
-      S("text", { x: x + 14, y: 44, style: "fill:var(--acc);font:600 11px var(--mono);letter-spacing:.1em" }, g).textContent = s.t.split(" · ")[0].padStart(2, "0") + " STAGE";
-      S("text", { x: x + 14, y: 68, style: "fill:var(--ink);font:600 15px var(--serif)" }, g).textContent = s.t.split(" · ")[1];
-      S("text", { x: x + 14, y: 90, style: "fill:var(--mut);font:500 10.5px var(--mono)" }, g).textContent = s.f;
+      S("rect", { x, y: 18, width: bw, height: 120, rx: 10, fill: "var(--surface2)", stroke: "var(--line2)", "stroke-width": 1.2 }, g);
+      S("text", { x: x + 14, y: 44, style: "fill:var(--acc);font:400 12px var(--mono)" }, g).textContent = "Stage " + s.t.split(" · ")[0];
+      S("text", { x: x + 14, y: 68, style: "fill:var(--ink);font:500 15px var(--sans)" }, g).textContent = s.t.split(" · ")[1];
+      S("text", { x: x + 14, y: 90, style: "fill:var(--mut);font:500 10.5px var(--mono)" }, g).textContent = s.f.length > 22 ? s.f.slice(0, 21) + "…" : s.f;
       S("text", { x: x + 14, y: 112, style: "fill:var(--ink2);font:11px var(--sans)" }, g).textContent = s.out.length > 26 ? s.out.slice(0, 25) + "…" : s.out;
       if ((i + 1) % columns !== 0) { S("path", { d: `M${x + bw + 3} 78 h${gap - 8}`, stroke: "var(--acc)", "stroke-width": 2, fill: "none" }, row); S("path", { d: `M${x + bw + gap - 8} 72 l6 6 -6 6`, stroke: "var(--acc)", "stroke-width": 2, fill: "none" }, row); }
-      S("text", { x: x + bw / 2, y: 164, "text-anchor": "middle", style: `font:600 10px var(--sans);letter-spacing:.12em;fill:${s.st === "synthetic" ? "var(--acc2)" : "var(--good)"}` }, row).textContent = s.st === "synthetic" ? "SYNTHETIC IN PROTOTYPE" : "IMPLEMENTED";
+      S("text", { x: x + bw / 2, y: 164, "text-anchor": "middle", style: `font:400 12px var(--sans);fill:${s.st === "synthetic" ? "var(--acc2)" : "var(--good)"}` }, row).textContent = s.st === "synthetic" ? "Synthetic in prototype" : "Implemented";
       g.onkeydown=e=>{if(e.key==="Enter" || e.key===" "){e.preventDefault();showStage(s.id);}};
       g.addEventListener("click", () => showStage(s.id));
     });
@@ -104,7 +104,7 @@ PAGES.data.render = async (v, token) => {
       fig({ kind: "count", label: "Positive rate", value: pc(d.rate, 2), sub: `about <b>1 in ${nf(100 / d.rate)}</b> CVEs, so accuracy alone says little` }),
       fig({ kind: "ref", label: "Label window", value: d.label_window + " d", sub: "publication date → KEV date" })])}
     <div class="card mt"><div class="head"><div class="grow"><h3>Time-based split</h3><div class="sub">Older CVEs train the model, a later period tunes it and calibrates probabilities, the latest period is the held-out test.</div></div></div>
-    <div class="timeline">${d.splits.map(s => `<div style="flex:${s.n};background:${cols[s.split]}">${s.split.toUpperCase()} · ${nf(s.n)}</div>`).join("")}</div>
+    <div class="timeline">${d.splits.map(s => `<div style="flex:${s.n};background:${cols[s.split]}">${({ train: "Train", val: "Validation", test: "Test" })[s.split] || esc(s.split)} · ${nf(s.n)}</div>`).join("")}</div>
     <div style="display:flex;margin-top:8px">${d.splits.map(s => `<div style="flex:${s.n};font-size:12px;color:var(--mut)">${s.range} · <b style="color:var(--ink2)">${s.pos}</b> exploited</div>`).join("")}</div><p class="caption">Split widths reflect the number of CVEs in each publication period.</p></div>
     <div class="grid g2 mt"><div class="card"><h3>Exploit rate by CVSS band</h3><p class="sub">If CVSS were a good guide, the high bands would stand far above the rest.</p><div id="d-cvss"></div></div>
     <div class="card"><h3>Exploited CVEs by publication year</h3><p class="sub">Positives per year (older years had longer to be added to KEV — hence censoring).</p><div id="d-year"></div></div></div>

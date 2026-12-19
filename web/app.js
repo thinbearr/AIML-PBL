@@ -3,7 +3,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const ST = { meta: null, plan: null, strategies: null, pct: 20, strategy: "ml_ilp", dt: 25, deps: true, ext: false,
   batchDt: false, robustSigma: 0, haGroups: false, obj3: false, hindsight: false, notes: false, tour: null };
-/* Each strategy keeps one colour everywhere (validated palette in design.css). */
+/* Each strategy keeps one colour everywhere (tokens in shell.css). */
 const STRAT = {
   random: { name: "Random", color: "var(--s-random)", desc: "Lower bound. Picks patches blindly until the budget is spent." },
   cvss_sorted: { name: "CVSS-sorted", color: "var(--s-cvss)", desc: "What most teams do today: highest CVSS severity first." },
@@ -27,6 +27,7 @@ const ICON = {
   check: "M4 19V9M10 19V5M16 19v-7M22 19H2",
   bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
   road: "M5 21V4M5 5h12l-2 4 2 4H5",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5",
   sun: "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   play: "M7 4l13 8-13 8z", note: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5", db2: "M12 4v16M4 12h16",
@@ -37,7 +38,7 @@ const ICON = {
 };
 const ic = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>`;
 
-const bulletinMark = '<img class="bulletin-logo" src="/bulletin-mark.svg" width="38" height="38" alt="">';
+const bulletinMark = '<img src="/bulletin-mark.svg" width="24" height="24" alt="">';
 
 async function api(path, params = {}, method = "GET") {
   const u = new URL(path, location.origin);
@@ -65,7 +66,7 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 
 /* ---------- shared UI blocks ---------- */
 function head(p) {
-  const page = PAGES[window.HEADPAGE || location.hash.slice(2).split("?")[0]] || PAGES.home;
+  const page = PAGES[window.HEADPAGE || location.hash.slice(2).split("?")[0]] || PAGES.intro;
   const notes = {
     model:["Calibration","A calibrated probability can be compared with the observed exploitation rate."],
     network:["Exposure","The exposure weight represents a host’s position in the simulated network."],
@@ -76,9 +77,8 @@ function head(p) {
     roadmap:["Scope", REAL() ? "This evaluation uses real NVD, CISA KEV and EPSS records; hosts and patch costs are simulated." : "The current evaluation uses synthetic CVE and KEV records."]
   };
   const note = notes[page.id];
-  return `<header class="sectionhead report-heading">
-    <div class="section-copy"><div class="kick">${String(page.n).padStart(2, "0")} · ${page.nav}</div><h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
-    ${folioPlate(page.id)}
+  return `<header class="sectionhead">
+    <div><h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
     ${note ? `<aside class="definition"><b>${note[0]}</b>${note[1]}</aside>` : ""}
   </header>`;
 }
@@ -206,7 +206,6 @@ function closeDrawer(instant=false) {
   }
   drawerMarker=null;
   $("#drawer").classList.remove("from-marker");
-  $("#side").classList.remove("open");
   $("#drawer").classList.remove("open");
   $("#scrim").classList.remove("on");
   $("#modal").classList.remove("on");
@@ -218,6 +217,8 @@ function table(host, rows, cols, o = {}) {
   /* cols: {k,label,num,fmt,sort}; o:{pageSize,onRow,selKey,sortKey,desc,empty} */
   let sortKey = o.sortKey || cols[0].k, desc = o.desc ?? true, page = 0; const size = o.pageSize || 12;
   const draw = () => {
+    window.Story?.leave();
+    document.body.classList.toggle("is-story", page.id === "intro");
     const c = cols.find(c => c.k === sortKey) || cols[0];
     const sorted = [...rows].sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (typeof x === "string" ? x.localeCompare(y) : x - y) * (desc ? -1 : 1); });
     const pages = Math.max(1, Math.ceil(sorted.length / size)); page = Math.min(page, pages - 1);
@@ -234,43 +235,39 @@ function table(host, rows, cols, o = {}) {
 function setBusy(el, on) { el && el.classList.toggle("busy", on); }
 
 /* ---------- shell ---------- */
-function setInkCursors(mode) {
-  const dark = mode === "dark", ink = dark ? "#efe9d5" : "#29362e";
-  const edge = dark ? "#26332b" : "#fff9e8", accent = dark ? "#ff9a76" : "#ad4028";
-  function cursor(shape, hotspot, fallback) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">${shape}</svg>`;
-    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotspot}, ${fallback}`;
-  }
-  const nib = color => `<path d="M2 2l4 19 6-6 8-4z" fill="${color}" stroke="${edge}" stroke-width="1.5"/><path d="M4 4l8 10" stroke="${edge}"/>`;
-  const style = document.documentElement.style;
-  style.setProperty("--pen", cursor(nib(ink), "2 2", "default"));
-  style.setProperty("--action", cursor(nib(accent), "2 2", "pointer"));
-  const target = '<circle cx="14" cy="14" r="6"/><path d="M14 2v7m0 10v7M2 14h7m10 0h7"/>';
-  style.setProperty("--probe", cursor(`<g fill="none" stroke="${edge}" stroke-width="3">${target}</g><g fill="none" stroke="${accent}" stroke-width="1.5">${target}</g>`, "14 14", "crosshair"));
-}
-
+/* One header for every page: main pages as links, appendices under More. The tool page adds a row for its own sections. */
+const pageHref = p => p.part === "tool" && !p.hidden ? `#/tool${p.virtual ? "" : "?s=" + p.id}` : `#/${p.id}`;
 function buildNav(part) {
   ST.part = part;
-  const link = p => `<a class="nav" data-id="${p.id}" href="#/${part === "tool" ? "tool?s=" : ""}${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span><span class="t">${p.nav}</span></a>`;
-  const hid = NAV.filter(p => p.hidden && p.part === part);
-  $("#side").innerHTML = `<div class="navtrack"><div class="partswitch"><a class="nav ${part === "about" ? "on" : ""}" href="#/home"><span class="t">About the project</span></a><a class="nav ${part === "tool" ? "on" : ""}" href="#/tool"><span class="t">Use the tool</span></a></div><div class="navscroll" id="navscroll">` +
-    NAV.filter(p => !p.hidden && !p.virtual && p.part === part).map(link).join("") +
-    `<span class="nav-ink" id="navink" aria-hidden="true"></span></div>` +
-    (hid.length ? `<details class="appendices"><summary>More</summary><div class="dd">${hid.map(p => `<a class="nav" data-id="${p.id}" href="#/${p.id}"><span class="n">${String(p.n).padStart(2, "0")}</span>${p.nav}</a>`).join("")}</div></details>` : "") + `</div>`;
+  $("#side").innerHTML = part !== "tool" ? "" : `<div class="strip" id="navscroll">${NAV.filter(p => p.part === "tool" && !p.hidden && !p.virtual)
+    .map(p => `<a class="nav" data-id="${p.id}" href="${pageHref(p)}">${p.nav}</a>`).join("")}<span class="nav-ink" id="navink" aria-hidden="true"></span></div>`;
+}
+function setTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  const b = $("#theme"), next = mode === "dark" ? "light" : "dark";
+  b.innerHTML = ic(mode === "dark" ? "sun" : "moon", 18);
+  b.title = `Switch to the ${next} theme`; b.setAttribute("aria-label", b.title);
+  b.onclick = () => { setTheme(next); try { localStorage.setItem("bulletin-mode", next); } catch {} };
 }
 function buildShell() {
-  // The eight sections scroll sideways when they don't fit; Appendices sits outside the scroller so its dropdown is never clipped.
+  const link = p => `<a class="pnav" data-page="${p.id}" href="${pageHref(p)}">${p.short || p.nav}</a>`;
+  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the overview">${bulletinMark}The Triage Bulletin</a>
+    <nav class="strip primary" aria-label="Pages">${NAV.filter(p => !p.hidden && (p.part === "about" || p.virtual)).map(link).join("")}</nav>
+    <details class="morenav"><summary class="pnav">More</summary><div class="dd">${NAV.filter(p => p.hidden).map(link).join("")}</div></details>
+    <span class="grow"></span>
+    <div class="tools"><button type="button" class="pill fx-search" aria-label="Search pages, hosts and CVEs" aria-keyshortcuts="Control+K">${ic("search", 18)}<span>Search</span><kbd>${/Mac|iPhone/.test(navigator.platform) ? "⌘" : "Ctrl"} K</kbd></button>
+      <button type="button" class="pill" id="invpill" title="Generate a new network inventory"></button>
+      <a class="pill" id="datapill" href="#/status"><i class="pill-dot" aria-hidden="true"></i><span class="long" id="datapill-t">Connecting</span></a>
+      <span class="themes"><button type="button" class="pill" id="theme"></button></span></div>`;
   buildNav(ST.part || "about");
-  $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the cover">${bulletinMark}<b>The Triage Bulletin</b></a><span class="running-title">Research series <b>/</b> No. 01 <b>/</b> Field report</span><a class="pill syn" id="datapill" href="#/status"><i class="pill-dot" aria-hidden="true"></i><span id="datapill-t">Synthetic data</span></a><span class="grow"></span><button class="pill" id="invpill" title="Generate a new network inventory"></button><div class="seg themes"><button data-mode="light">Paper</button><button data-mode="dark">Darkroom</button></div>`;
-  const setMode = mode => {
-    setInkCursors(mode);
-    document.documentElement.dataset.theme = mode;
-    $$(".themes button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
-  };
-  let mode = "light";
-  try { if(localStorage.getItem("bulletin-mode") === "dark") mode = "dark"; } catch {}
-  setMode(mode);
-  $$(".themes button").forEach(b => b.onclick = () => {setMode(b.dataset.mode); try {localStorage.setItem("bulletin-mode", b.dataset.mode);} catch {}});
+  setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+  $(".fx-search").onclick = () => window.FX?.openPalette();
+  document.addEventListener("click", e => {
+    const more = $(".morenav"); if (more?.open && !more.contains(e.target)) more.open = false;
+    // a link to the page you are already on changes no hash, so take the reader back to its top
+    const a = e.target.closest('a[href="#/intro"]'); if (a && document.body.classList.contains("is-story")) { e.preventDefault(); scrollTo({ top: 0, behavior: Motion.reduced() ? "auto" : "smooth" }); }
+  });
+  $("#skip").onclick = e => { e.preventDefault(); $("#view").focus(); };
   $("#invpill").onclick = openInventoryModal;
   $("#dx").onclick = closeDrawer; $("#scrim").onclick = closeDrawer;
   document.addEventListener("keydown", e => {
@@ -283,11 +280,12 @@ function buildShell() {
 function updatePill() {
   const m = ST.meta;
   const real = m.dataset === "real";
-  $("#datapill-t").textContent = real ? "Real data · NVD + KEV + EPSS" : "Synthetic data";
+  $("#datapill-t").textContent = real ? "Real data" : "Synthetic data";
   $("#datapill").title = `${m.model?.data || ""}${m.model?.data ? "\n" : ""}Open the system status page`;
   $("#invpill").innerHTML = m.source === "upload"
-    ? `${ic("net", 14)} <b style="color:var(--acc)">uploaded</b> ${esc(m.name)} · ${m.hosts} hosts · ${m.patches} patches`
-    : `${ic("net", 14)} ${m.hosts} hosts · ${m.patches} patches`;
+    ? `${ic("net", 18)}<span class="long">Uploaded: ${esc(m.name)} · ${nf(m.hosts)} hosts</span>`
+    : `${ic("net", 18)}<span class="long">${nf(m.hosts)} hosts · ${nf(m.patches)} patches</span>`;
+  $("#invpill").title = `${m.source === "upload" ? `Uploaded inventory ${m.name}` : "Simulated network"}: ${nf(m.hosts)} hosts, ${nf(m.patches)} patches. Generate a new one`;
 }
 function openInventoryModal() {
   const m = $("#modal");
@@ -310,19 +308,23 @@ let _routeToken = 0;
 async function route(force) {
   if (!ST.meta) return;
   const id = (location.hash.replace(/^#\//, "") || "intro").split("?")[0];
+  if (id === "home") { location.replace("#/intro"); return; }
   if (["upload", "planner", "proof", "impact", "evidence"].includes(id)) { location.replace("#/tool?s=" + id); return; }
-  const page = PAGES[id] || PAGES.home, tok = ++_routeToken;
+  const page = PAGES[id] || PAGES.intro, tok = ++_routeToken;
   TT.hide();
-  if (page.part && page.part !== ST.part) buildNav(page.part);
+  const section = page.id === "tool" ? "tool" : "about";
+  if (section !== ST.part) buildNav(section);
+  $$(".pnav[data-page]").forEach(n => { const on = n.dataset.page === page.id; n.classList.toggle("on", on); on ? n.setAttribute("aria-current", "page") : n.removeAttribute("aria-current"); });
+  $(".morenav").open = false;
+  $(".morenav > summary").classList.toggle("on", !!page.hidden);
   $$(".nav[data-id]").forEach(n => n.classList.toggle("on", n.dataset.id === page.id)); closeDrawer(true);
-  document.body.classList.toggle("is-intro", page.id === "intro");
-  $(".appendices")?.removeAttribute("open");
-  $(".appendices")?.classList.toggle("on", !!page.hidden);
   window.Motion?.navInk();
   const v = $("#view");
   let rendered;
   // The page turn waits briefly for the new page so it usually turns onto content, not the skeleton.
   const draw = () => {
+    window.Story?.leave();
+    document.body.classList.toggle("is-story", page.id === "intro");
     v.style.animation = "none"; void v.offsetWidth; v.style.animation = "";
     v.innerHTML = `<div class="card"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
     if (!force) scrollTo({ top: 0 });

@@ -1,111 +1,47 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Signal Path · Exploit-aware patch prioritization</title>
-<meta name="description" content="How a model predicts which new CVEs attackers will exploit, and how an optimizer turns that into a patch plan. A scroll-through of the whole pipeline, on live data.">
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script>try { if (localStorage.getItem("bulletin-mode") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
 <link rel="icon" type="image/svg+xml" href="/bulletin-mark.svg">
+<title>The Triage Bulletin · Exploit-aware patch prioritization</title>
+<meta name="description" content="How a model predicts which new CVEs attackers will exploit, and how an optimizer turns that into a patch plan. The whole pipeline, its results and the working planner, on live data.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/signal.css">
-</head>
-<body>
-<a class="skip" href="#arch">Skip to the model</a>
-
-<header class="bar">
-  <a class="brand" href="/"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="3" rx="1" fill="#ff6b5a"/><rect x="1" y="7" width="10" height="3" rx="1" fill="#a3a9b8"/><rect x="1" y="12" width="6" height="3" rx="1" fill="#a3a9b8"/></svg>Signal Path</a>
-  <nav class="bar-nav" aria-label="Sections">
-    <a href="#arch">Model</a><a href="#proof">Results</a><a href="#try">Try it</a><a href="#limits">Limits</a>
-  </nav>
-  <a class="bar-live" href="/app.html#/status" id="live-pill"><i aria-hidden="true"></i><span id="live-text">Connecting</span></a>
-  <a class="bar-classic" href="/app.html">Full app</a>
-</header>
-<div class="progress" aria-hidden="true"><i id="progress"></i></div>
-
-<main>
-  <!-- 0 · hero: a cloud of 2024 CVEs sorts itself into the model's ranking as you scroll -->
-  <section class="hero" id="hero">
-    <div class="hero-stage">
-      <canvas id="hero-canvas" aria-hidden="true"></canvas>
-      <div class="hero-axis" id="hero-axis" aria-hidden="true"></div>
-      <div class="hero-copy">
-        <p class="kicker">RVCE IS353IA project · exploit-aware vulnerability prioritization</p>
-        <h1 class="display split">Thousands of new CVEs. Which patch first?</h1>
-        <p class="lede">A model reads each vulnerability on the day NVD publishes it and estimates the chance attackers exploit it within a year. An optimizer then spends a fixed number of patch hours where that risk is highest.</p>
-        <dl class="hero-stats" id="hero-stats">
-          <div><dt>CVEs scored live</dt><dd id="hs-live">–</dd></div>
-          <div><dt>In the study, 2020–2024</dt><dd id="hs-study">–</dd></div>
-          <div><dt>Later exploited (CISA KEV)</dt><dd id="hs-pos">–</dd></div>
-        </dl>
-      </div>
-      <p class="hero-caption" id="hero-caption"></p>
-      <div class="hero-legend" aria-hidden="true"><span><i class="c-cve"></i>A 2024 CVE</span><span><i class="c-kev"></i>Later exploited</span></div>
-    </div>
-  </section>
-
-  <!-- 1 · the model itself: a pinned diagram of the real pipeline; the camera travels it block by block as you scroll -->
-  <section class="arch" id="arch" aria-label="The model architecture, step by step">
-    <div class="arch-stage">
-      <div class="arch-left">
-        <div class="arch-copy" id="arch-copy" aria-live="polite"></div>
-        <nav class="arch-index" id="arch-index" aria-label="Architecture steps"></nav>
-      </div>
-      <div class="arch-view"><svg id="arch-svg" viewBox="-80 -170 4180 1340" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Model architecture: CVE record, featurizer, CySecBERT text encoder, candidate models, XGBoost, EPSS stacker, patch planner and the live route"></svg></div>
-    </div>
-  </section>
-
-  <!-- 2 · proof -->
-  <section class="proof" id="proof">
-    <header class="sec-head reveal">
-      <p class="kicker">Checked against what happened</p>
-      <h2 class="display">Same patch budget, more of the dangerous exposures fixed</h2>
-      <p class="lede">Twenty simulated networks running real 2024 software and CVEs. Every strategy gets 20% of the patch hours. A dangerous exposure is a host running a CVE that CISA later confirmed as exploited.</p>
-    </header>
-    <div class="race reveal" id="race" role="img" aria-label="Share of dangerous exposures fixed by each strategy"></div>
-    <p class="note reveal" id="race-note"></p>
-    <div class="curve-wrap reveal">
-      <div class="curve-head"><h3>Exploited CVEs found as you work down each ranking</h3><p>2024 test year · <span id="curve-n"></span></p></div>
-      <svg class="curve" id="curve" viewBox="0 0 800 340" role="img" aria-label="Exploited CVEs found against CVEs reviewed, for our model, EPSS and CVSS"></svg>
-      <div class="curve-legend" id="curve-legend"></div>
-    </div>
-  </section>
-
-  <!-- 3 · try it -->
-  <section class="try" id="try">
-    <header class="sec-head reveal">
-      <p class="kicker">Live on the loaded network</p>
-      <h2 class="display">Drag the budget and every strategy re-plans</h2>
-      <p class="lede" id="try-lede">Each change re-runs all seven planners on the server against the current inventory.</p>
-    </header>
-    <div class="console reveal">
-      <div class="console-ctl">
-        <label for="budget">Patch budget <output id="budget-out">20%</output> of total effort</label>
-        <input id="budget" type="range" min="2" max="60" step="1" value="20">
-        <div class="ticks" aria-hidden="true"><span>2%</span><span>20%</span><span>40%</span><span>60%</span></div>
-      </div>
-      <div class="console-out" id="try-out" aria-live="polite"></div>
-      <a class="cta" href="/app.html#/tool?s=planner">Open the full planner <span aria-hidden="true">→</span></a>
-    </div>
-  </section>
-
-  <!-- 4 · limits -->
-  <section class="limits" id="limits">
-    <header class="sec-head reveal">
-      <p class="kicker">Read before you trust it</p>
-      <h2 class="display">What this does not claim</h2>
-    </header>
-    <ol class="limit-list" id="limit-list"></ol>
-  </section>
-</main>
-
-<footer class="foot">
-  <p>Signal Path is the front end on the alt-frontend branch. The planner, uploads and status pages are in the <a href="/app.html">full app</a>. Every number on this page is fetched live.</p>
-  <p class="mono" id="foot-meta"></p>
-</footer>
-
-<script src="/signal.js"></script>
-<script src="/signal-arch.js"></script>
-<script type="module" src="/signal-hero.js"></script>
-</body>
-</html>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/upload.css"><link rel="stylesheet" href="/motion.css">
+<link rel="stylesheet" href="/field.css"><link rel="stylesheet" href="/risk-lab.css"><link rel="stylesheet" href="/fx.css"><link rel="stylesheet" href="/design.css">
+<link rel="stylesheet" href="/story.css"><link rel="stylesheet" href="/shell.css">
+</head><body>
+<a class="skip" href="#view" id="skip">Skip to content</a>
+<div class="app">
+  <div class="chrome" id="chrome">
+    <header class="top" id="top"></header>
+    <nav class="side" id="side" aria-label="Tool sections"></nav>
+    <div class="progress" aria-hidden="true"><i id="progress"></i></div>
+  </div>
+  <main class="view" id="view" tabindex="-1"></main>
+</div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dt"><div class="dh"><div style="flex:1"><div class="kick" id="dk" style="margin:0 0 4px"></div><h2 id="dt" style="margin:0"></h2></div><button class="iconbtn" id="dx" aria-label="Close">✕</button></div><div class="db" id="db"></div></aside>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="inventory-title"></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="/charts.js"></script>
+<script src="/app.js"></script>
+<script src="/account.js"></script>
+<script src="/pages.js"></script>
+<script src="/pages2.js"></script>
+<script src="/risk-map.js"></script>
+<script src="/network.js"></script>
+<script src="/breach.js"></script>
+<script src="/trace.js"></script>
+<script src="/replay.js"></script>
+<script src="/upload.js"></script>
+<script src="/impact.js"></script>
+<script src="/proof.js"></script>
+<script src="/status.js"></script>
+<script src="/tool.js"></script>
+<script src="/motion.js"></script>
+<script src="/atlas.js"></script>
+<script src="/story-model.js"></script>
+<script src="/story.js"></script>
+<script src="/fx.js"></script>
+<script>boot()</script>
+</body></html>

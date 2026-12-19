@@ -596,9 +596,9 @@ jobs panel for `/api/jobs`; the data pill in the top bar links here and shows a 
 page follows the served dataset. "New inventory" (top bar) regenerates the simulated network (seed, 200–500 hosts) and
 re-runs every optimizer.
 
-Headline numbers are drawn as figures (`fig()` in `web/app.js`, styles in `web/design.css`). Each one carries its kind
+Headline numbers are drawn as figures (`fig()` in `web/app.js`, styles in `web/design.css`, colours in `web/shell.css`). Each one carries its kind
 (model quality, plan outcome, hindsight check, effort and time, live monitoring, volume, setting, public score) as a
-coloured top rule, icon and label; says whether higher or lower is better; and shows signed differences against the
+coloured icon and label; says whether higher or lower is better; and shows signed differences against the
 fair baseline (for example EPSS + ILP) with a meter and reference ticks where a scale exists. Strategy colours are one
 validated palette (light and dark) shared by every chart.
 

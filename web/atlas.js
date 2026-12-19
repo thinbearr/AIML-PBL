@@ -1,4 +1,5 @@
-﻿/* Schematic relief, independent of the host-level risk graph. */
+﻿/* Schematic relief of the exposure tiers, independent of the host-level risk graph. It turns with the scroll, a drag or the
+   arrow keys and is redrawn only then. */
 const ATLAS_TIERS = [
   {id:"internal", name:"Internal", x:-22, y:-12, dx:10, dy:-20},
   {id:"dmz", name:"DMZ", x:-103, y:36, dx:-36, dy:23},
@@ -7,16 +8,15 @@ const ATLAS_TIERS = [
 
 function coverMap() {
   return `<figure class="atlas" aria-label="Interactive schematic of network exposure tiers">
-    <figcaption><span class="plate-code">FIG. 01</span><strong>Exposure atlas</strong><span class="atlas-kind">Simulated topology · schematic</span></figcaption>
+    <figcaption><strong>Exposure relief</strong><span class="atlas-kind">Schematic, not a measured network</span></figcaption>
     <div class="atlas-screen" tabindex="0" role="group" aria-label="Exposure relief. Drag horizontally or use the arrow keys to rotate.">
       <canvas aria-hidden="true" width="550" height="330"></canvas>
       <svg viewBox="0 0 550 330" role="group" aria-label="Select an exposure tier">
         ${ATLAS_TIERS.map(t => `<g class="atlas-pin" role="button" tabindex="0" data-tier="${t.id}" aria-label="Inspect ${t.name} exposure">
           <circle r="16" fill="transparent"/><circle class="locator" r="5.5"/><circle class="core" r="2.2"/>
-          <g transform="translate(${t.dx} ${t.dy})"><rect x="-5" y="-11" width="${t.name.length*7.2+11}" height="17"/><text>${t.name.toUpperCase()}</text></g></g>`).join("")}
+          <g transform="translate(${t.dx} ${t.dy})"><rect x="-5" y="-11" width="${t.name.length*7.2+11}" height="17"/><text>${t.name}</text></g></g>`).join("")}
       </svg>
-      <span class="orbit-hint" aria-hidden="true">↔ Drag to orbit</span>
-      <button class="atlas-motion" type="button"></button>
+      <span class="orbit-hint" aria-hidden="true">Drag to turn</span>
     </div>
     <div class="atlas-controls" role="group" aria-label="Exposure tier">${ATLAS_TIERS.map(t => `<button type="button" data-tier="${t.id}">${t.name}</button>`).join("")}</div>
     <div class="atlas-reading" aria-live="polite"></div></figure>`;
@@ -73,10 +73,10 @@ function reliefSlices() {
 
 function bindAtlas(figure, weights) {
   const screen=figure.querySelector(".atlas-screen"), canvas=screen.querySelector("canvas");
-  const ctx=canvas.getContext("2d"), toggle=screen.querySelector(".atlas-motion");
+  const ctx=canvas.getContext("2d");
   const pins=[...screen.querySelectorAll(".atlas-pin")];
   const levels=reliefSlices(), preference=matchMedia("(prefers-reduced-motion: reduce)");
-  let playing=!preference.matches, visible=true, clock=0, previous=0, frame=0;
+  let visible=true, previous=0, frame=0, turned=0;
   let yaw=-.2, orbit=-.2, pitch=.53, aimY=0, aimX=0, dragging=null, selected=2, lift=0;
   let pixelWidth=0, pixelHeight=0;
   const nodes=ATLAS_TIERS.map(t=>({...t,z:atlasHeight(t.x,t.y)}));
@@ -88,28 +88,26 @@ function bindAtlas(figure, weights) {
       pixelWidth=canvas.width=Math.round(w*dpr); pixelHeight=canvas.height=Math.round(h*dpr);
     }
     const cs=Math.cos(yaw), sn=Math.sin(yaw);
-    const arrival=playing && !preference.matches ? Math.min(1,.28+clock*.55) : 1;
-    const stretch=(1+.045*Math.sin(clock*.8)+lift*.08)*(1-(1-arrival)**2);
+    const stretch=1+lift*.08;
     const project=(x,y,z)=>[275+(x*cs-y*sn)*1.025,213+(x*sn+y*cs)*pitch-z*stretch];
     if(ctx) {
       ctx.setTransform(pixelWidth/550,0,0,pixelHeight/330,0,0);
       ctx.clearRect(0,0,550,330);
       // Perspective grid establishes the ground plane as the relief turns.
-      ctx.lineWidth=.65; ctx.strokeStyle="rgba(138,188,162,.22)"; ctx.beginPath();
+      ctx.lineWidth=.65; ctx.strokeStyle="rgba(163,169,184,.16)"; ctx.beginPath();
       for(let i=-280;i<=280;i+=28) {
         ctx.moveTo(...project(-280,i,0));ctx.lineTo(...project(280,i,0));
         ctx.moveTo(...project(i,-210,0));ctx.lineTo(...project(i,210,0));
       }
       ctx.stroke();
-      const scan=(clock*.19)%1;
       for(const {z,loops} of levels) {
         const t=z/154;
-        const gleam=Math.exp(-((t-scan)**2)/.004);
         const band=selected===0 ? .83 : selected===1 ? .48 : .15;
         const accent=Math.exp(-((t-band)**2)/.018);
-        ctx.fillStyle=`rgb(${20+Math.round(18*t)},${48+Math.round(38*t)},${43+Math.round(25*t)})`;
-        ctx.strokeStyle=`rgba(${Math.round(104+95*t+48*accent+48*gleam)},${Math.round(168+33*t+19*accent+18*gleam)},${Math.round(150+25*t-35*accent-30*gleam)},${.73+.26*gleam})`;
-        ctx.lineWidth=.9+1.25*gleam;
+        const mix=(a,b)=>Math.round(a+(b-a)*accent);   // neutral contours; the selected tier's height band turns lime
+        ctx.fillStyle=`rgb(${Math.round(15+16*t)},${Math.round(18+18*t)},${Math.round(26+24*t)})`;
+        ctx.strokeStyle=`rgba(${mix(112+50*t,198)},${mix(120+50*t,243)},${mix(140+46*t,107)},${(.55+.4*accent).toFixed(2)})`;
+        ctx.lineWidth=.9+.5*accent;
         for(const loop of loops) {
           ctx.beginPath();
           loop.forEach((p,i)=>{const x=275+(p.x*cs-p.y*sn)*1.025, y=213+(p.x*sn+p.y*cs)*pitch-z*stretch;
@@ -121,40 +119,29 @@ function bindAtlas(figure, weights) {
     nodes.forEach((n,i)=>{
       const [x,y]=project(n.x,n.y,n.z);
       pins[i].setAttribute("transform",`translate(${x.toFixed(2)} ${y.toFixed(2)})`);
-      if(ctx && i===selected) {
-        const pulse=(clock*.6)%1;
-        ctx.beginPath();ctx.arc(x,y,8+15*pulse,0,Math.PI*2);
-        ctx.strokeStyle=`rgba(255,177,122,${.8*(1-pulse)})`;ctx.lineWidth=1.4;ctx.stroke();
-      }
     });
   }
   function tick(now) {
     frame=0;
     if(!figure.isConnected || !visible || document.hidden) { previous=0;return; }
     const dt=previous?Math.min(.05,(now-previous)/1000):1/60;previous=now;
-    if(playing) clock+=dt;
     const smooth=preference.matches?1:1-Math.exp(-8*dt);
-    const target=orbit+aimX*.38+clock*.10;
+    const target=orbit+aimX*.2+turned;
     yaw+=(target-yaw)*smooth;
-    const targetPitch=.52+aimY*.16+.035*Math.sin(clock*.42);
+    const targetPitch=.52+aimY*.08;
     pitch+=(targetPitch-pitch)*smooth;
     lift+=((2-selected)*.5-lift)*smooth;
     draw();
-    if(playing || Math.abs(target-yaw)+Math.abs(targetPitch-pitch)+Math.abs((2-selected)*.5-lift)>.002) schedule();
+    if(Math.abs(target-yaw)+Math.abs(targetPitch-pitch)+Math.abs((2-selected)*.5-lift)>.002) schedule();
     else previous=0;
   }
   function schedule() { if(!frame && visible && !document.hidden) frame=requestAnimationFrame(tick); }
-  function motionLabel() {
-    toggle.textContent=playing?"Ⅱ  Pause":"▷  Play";
-    toggle.setAttribute("aria-label",playing?"Pause atlas motion":"Play atlas motion");
-  }
-  toggle.onclick=()=>{ playing=!playing;motionLabel();schedule(); };
   function select(id) {
     selected=ATLAS_TIERS.findIndex(t=>t.id===id);
     const tier=ATLAS_TIERS[selected];
     figure.dataset.active=id;
     figure.querySelectorAll("[data-tier]").forEach(el=>el.setAttribute("aria-pressed",el.dataset.tier===id));
-    figure.querySelector(".atlas-reading").innerHTML=`<span>${tier.name} exposure weight</span><b>${nf(weights[id],1)}×</b><a href="#/network?tier=${id}" aria-label="Inspect ${tier.name} hosts">Inspect hosts</a>`;
+    figure.querySelector(".atlas-reading").innerHTML=`<span>${tier.name} exposure weight</span><b>× ${nf(weights[id],2)}</b><a href="#/network?tier=${id}" aria-label="Inspect ${tier.name} hosts">Inspect hosts</a>`;
     schedule();
   }
   figure.querySelectorAll("[data-tier]").forEach(el=>{
@@ -182,16 +169,14 @@ function bindAtlas(figure, weights) {
   const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;previous=0;schedule();});
   observer.observe(figure);
   const resize=new ResizeObserver(schedule);resize.observe(screen);
-  function changePreference() { playing=!preference.matches;motionLabel();schedule(); }
   document.addEventListener("visibilitychange",schedule);
-  preference.addEventListener("change",changePreference);
   // A forced refresh may replace the view without changing the URL.
   const lifetime=new MutationObserver(()=>{
     if(figure.isConnected) return;
     cancelAnimationFrame(frame);observer.disconnect();resize.disconnect();lifetime.disconnect();
     document.removeEventListener("visibilitychange",schedule);
-    preference.removeEventListener("change",changePreference);
   });
   lifetime.observe(document.getElementById("view"),{childList:true});
-  motionLabel();select("internet");
+  select("internet");
+  return {turn(p) { if(preference.matches) return; turned=(p-.5)*2.4;schedule(); }};
 }

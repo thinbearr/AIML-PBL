@@ -3,7 +3,7 @@ let signInShown = false;
 function showSignIn(message = "") {
   if (signInShown) return;
   signInShown = true;
-  document.body.classList.remove("is-intro");
+  document.body.classList.remove("is-story");
   $("#view").innerHTML = `<section class="card signin" style="max-width:420px;margin:48px auto">
     <h2 id="signin-title">Sign in</h2>
     <p class="sub">This planner is shared by a team. Use the account an administrator created for you.</p>
@@ -37,7 +37,6 @@ function accountMenu(session) {
     <select id="ws-pick" aria-label="Workspace" title="Workspace" style="font:inherit;font-size:13px;color:inherit;background:transparent;border:1px solid var(--line);padding:3px 4px;max-width:11em">${options}<option value="__new">+ New workspace…</option></select>
     ${current ? `<button class="pill" id="ws-members" title="Who can see this workspace">Members</button>` : ""}
     <button class="pill" id="sign-out" title="Signed in as ${esc(session.user)}">Sign out</button></span>`);
-  $("#top").style.flexWrap = "wrap";   // the extra controls wrap instead of forcing a sideways scroll
   $("#ws-pick").onchange = async e => {
     try {
       if (e.target.value === "__new") {

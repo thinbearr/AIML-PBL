@@ -3,9 +3,9 @@
    Loaded on demand (ES module) from breach.js. Three.js r170 is vendored in /vendor for offline use. */
 import * as THREE from "/vendor/three.module.min.js";
 
-const INK = 0xd6e2d1, PLATE = 0x1d3a33, PLATE_EDGE = 0x73877c, LINK = 0x9fb5a8, BAD = 0xff6c41, GOOD = 0x95d6bf;
-const LOW = [107, 169, 155], HIGH = [255, 108, 65];
-const TIERS = [{id: "internet", y: 4.2, name: "INTERNET"}, {id: "dmz", y: 2.1, name: "DMZ"}, {id: "internal", y: 0, name: "INTERNAL"}];
+const INK = 0xeef0f5, PLATE = 0x171b25, PLATE_EDGE = 0x4a5163, LINK = 0xa3a9b8, BAD = 0xff6b5a, GOOD = 0xc6f36b;
+const LOW = [92, 103, 128], HIGH = [255, 107, 90];
+const TIERS = [{id: "internet", y: 4.2, name: "Internet"}, {id: "dmz", y: 2.1, name: "DMZ"}, {id: "internal", y: 0, name: "Internal"}];
 const W = 10, D = 5.4;
 
 function hash(i) {
@@ -17,8 +17,8 @@ function label(text) {
   const c = document.createElement("canvas");
   c.width = 256; c.height = 64;
   const g = c.getContext("2d");
-  g.font = "600 30px 'IBM Plex Mono', Consolas, monospace";
-  g.fillStyle = "#d6e2d1"; g.textBaseline = "middle";
+  g.font = "500 30px 'IBM Plex Mono', Consolas, monospace";
+  g.fillStyle = "#eef0f5"; g.textBaseline = "middle";
   g.fillText(text, 4, 34);
   const texture = new THREE.CanvasTexture(c);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -44,7 +44,7 @@ export function mountTowers(stage, hosts, opts) {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(33, 850 / 418, .1, 200);
-  scene.add(new THREE.HemisphereLight(0xf4efe0, 0x0b1c17, 2.1));
+  scene.add(new THREE.HemisphereLight(0xeef0f5, 0x0b0d14, 2.1));
   const sun = new THREE.DirectionalLight(0xffffff, 1.7);
   sun.position.set(-6, 11, 8);
   scene.add(sun);
@@ -102,7 +102,7 @@ export function mountTowers(stage, hosts, opts) {
         color.setRGB(...LOW.map((c, i) => (c + (HIGH[i] - c) * f) / 255), THREE.SRGBColorSpace);
       }
       towers.setColorAt(s.k, color);
-      color.setHex(breached.has(s.h.i) ? BAD : s.h.patched && wipe >= 50 ? GOOD : 0x0c1a16);
+      color.setHex(breached.has(s.h.i) ? BAD : s.h.patched && wipe >= 50 ? GOOD : 0x07080d);
       hull.setColorAt(s.k, color);
     }
     towers.instanceMatrix.needsUpdate = hull.instanceMatrix.needsUpdate = true;
@@ -260,7 +260,7 @@ export function mountTowers(stage, hosts, opts) {
         const size = f < 1 ? 1 : 1 - (t - e.t1) / .6;
         sc.setScalar(size);
         sparks.setMatrixAt(n, m.compose(v, q, sc)); glow.setMatrixAt(n, m);
-        sparks.setColorAt(n, color.setHex(f < 1 ? 0xffd2bf : GOOD));
+        sparks.setColorAt(n, color.setHex(f < 1 ? 0xffd5cf : GOOD));
         n++;
       }
       if (e.ok && f >= 1) breached.add(e.to);

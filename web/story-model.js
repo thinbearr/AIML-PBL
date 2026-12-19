@@ -1,7 +1,8 @@
-/* Signal Path · the model architecture, pinned. The diagram is the real pipeline (src/model.py, src/receipt_model.py):
+/* The model architecture on the Overview, pinned. The diagram is the real pipeline (src/model.py, src/receipt_model.py):
    as you scroll, the camera travels from block to block and each block opens on live numbers from the API.
-   Uses the helpers defined in signal.js ($, $$, esc, nf, clamp, REDUCED, api, MODEL_NAMES). */
+   Uses $, $$, esc, api (app.js), nf (charts.js), Motion, and MODEL_NAMES (story.js). story.js calls build, update and reset. */
 (() => {
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
   const NW = 520, NH = 340;                                     // every block has the same size, so the camera framing is constant
   const POS = { cve: [0, 300], feat: [700, 20], bert: [700, 580], cand: [1400, 300], xgb: [2100, 300], stack: [2800, 300], plan: [3500, 300], live: [2450, 900] };
   const STAGES = ["cve", "feat", "bert", "cand", "xgb", "stack", "plan", "live", "all"];
@@ -83,7 +84,7 @@
       <rect class="g vec" style="--at:.62" x="270" y="148" width="200" height="14" rx="3"/>${T(478, 160, nf(tm.dimensions || 768), "tm", .62)}
       ${T(270, 192, "PCA, fitted on training years", "ts", .72)}
       <rect class="g vec hi" style="--at:.75" x="270" y="202" width="${(200 * (tm.pca_components || 64) / (tm.dimensions || 768)).toFixed(1)}" height="14" rx="3"/>
-      ${T(300, 214, `${nf(tm.pca_components || 64)} components · ${nf((tm.pca_variance_explained || 0) * 100, 1)}% of variance`, "tm", .75)}
+      ${T(300, 214, `${nf(tm.pca_components || 64)} numbers · ${nf((tm.pca_variance_explained || 0) * 100, 1)}% kept`, "tm", .75)}
       ${T(20, 284, `Read by ${usesText} candidate models and by the live receipt model.`, "t", .85)}
       ${T(20, 304, "The frozen 2024 winner, plain XGBoost, does not use it.", "ts", .9)}`, "CySecBERT");
 
@@ -159,7 +160,7 @@
     const lmax = Math.max(...later.map(r => r[1] || 0), 1e-9);
     out.live = frame("live", "Live route", "daily refresh", `
       <text x="20" y="94" class="a tb t28" style="--at:.02" data-count="${live.cves || 0}" data-d="0">0</text>${T(180, 92, "CVEs scored live", "ts", .02)}
-      <circle class="a" style="--at:.15;fill:${!rd ? "var(--mut)" : rd.drift_detected ? "var(--warn)" : "#4cc38a"}" cx="25" cy="126" r="5"/>
+      <circle class="a" style="--at:.15;fill:${!rd ? "var(--mut)" : rd.drift_detected ? "var(--st-warn)" : "var(--st-good)"}" cx="25" cy="126" r="5"/>
       ${T(38, 130, !rd ? "Drift guard not run" : rd.drift_detected ? `Drift guard: ${esc(rd.severity)} shift` : "Drift guard: no shift", "t", .15)}
       ${T(20, 150, esc((rd?.reasons || [])[0] || ""), "ts", .2)}
       ${T(20, 176, `Routed to ${esc(live.model_route || "the receipt-aware model")}`, "tm", .3)}
@@ -193,19 +194,21 @@
         "A patch is never picked without the patch it depends on."],
       ["New CVEs take a different route", `A daily refresh scores <b>${nf(live.cves)}</b> CVEs. A drift guard compares new records with the training data. First-day NVD records look different from the enriched history, so they go to a receipt-aware model that also reads CySecBERT text.`,
         `Jan–Oct 2025, scored from first NVD records, PR-AUC: receipt route ${nf(B.later[1][1], 3)}, EPSS ${nf(B.later[0][1], 3)}, frozen model ${nf(B.later[2][1], 3)}.`],
-      ["That is the whole model", `Two branches read the record, ${B.cand.length} candidates compete, ${esc(MODEL_NAMES[B.best] || B.best)} wins, EPSS is blended in and an optimizer spends the hours. Next: how it did against what really happened.`,
-        `<a class="ac-link" href="#proof">See the results <span aria-hidden="true">↓</span></a>`],
+      ["That is the whole model", `Two branches read the record, ${B.cand.length} candidates compete, ${esc(MODEL_NAMES[B.best] || B.best)} wins, EPSS is blended in and an optimizer spends the hours. Next: why the host matters, then how the plans did against what really happened.`,
+        `<button type="button" class="ac-link" data-jump="s-results">Skip to the results</button>`],
     ];
   }
 
   /* ---------- build ---------- */
   let svg, nodes = {}, wires = [], knap = [], built = false, cur = -2;
+  function reset() { built = false; svg = null; nodes = {}; wires = []; knap = []; cur = -2; }
   async function build(D) {
+    reset();
     const id = (D.data?.sample || []).find(s => s.label === 1)?.cve_id || D.data?.sample?.[0]?.cve_id;
     let C = null;
     if (id) try { C = await api("/api/cve", { id }); } catch { C = null; }
+    svg = $("#arch-svg"); if (!svg) return;   // the reader left the story while the CVE was loading
     const B = blocks(D, C);
-    svg = $("#arch-svg");
     svg.innerHTML = WIRES.map((w, i) => `<path class="wire" d="${w.d}"/><path class="wire-lit${w.side ? " side" : ""}" data-w="${i}" d="${w.d}"/>${w.label ? `<text class="w-label" data-w="${i}" x="${w.label[1]}" y="${w.label[2]}">${esc(w.label[0])}</text>` : ""}`).join("")
       + B.svg + `<circle class="packet" r="7" cx="-999" cy="-999"/>`;
     $$(".node", svg).forEach(n => nodes[n.dataset.k] = n);
@@ -215,10 +218,10 @@
     $("#arch-copy").innerHTML = steps.map(([h, p, r], i) => `<article class="ac-step" data-i="${i}"><p class="ac-n">${String(i + 1).padStart(2, "0")} / ${String(steps.length).padStart(2, "0")}</p><h3>${esc(h)}</h3><p>${p}</p><p class="rule">${r}</p></article>`).join("");
     $("#arch-index").innerHTML = STAGES.map((k, i) => `<button type="button" data-i="${i}" aria-label="Go to step ${i + 1}: ${esc(steps[i][0])}">${String(i + 1).padStart(2, "0")}</button>`).join("");
     $$("#arch-index button").forEach(b => b.onclick = () => {
-      const a = $("#arch"), total = a.offsetHeight - innerHeight;
-      scrollTo({ top: a.offsetTop + (+b.dataset.i + (b.dataset.i === "0" ? .55 : .7)) / STAGES.length * total, behavior: REDUCED ? "auto" : "smooth" });
+      const a = $("#s-arch"), total = a.offsetHeight - innerHeight;
+      scrollTo({ top: a.getBoundingClientRect().top + scrollY + (+b.dataset.i + (b.dataset.i === "0" ? .55 : .7)) / STAGES.length * total, behavior: Motion.reduced() ? "auto" : "smooth" });
     });
-    $("#arch").style.height = `${STAGES.length * VH_PER_STAGE}vh`;
+    $("#s-arch").style.height = `${STAGES.length * VH_PER_STAGE}vh`;
     built = true; update();
   }
 
@@ -258,10 +261,10 @@
     return [cx - w / 2, cy - h / 2, w, h];
   }
   function update() {
-    if (!built) return;
-    const a = $("#arch"), r = a.getBoundingClientRect(), vh = innerHeight, n = STAGES.length;
+    if (!built || !svg.isConnected) return;
+    const a = $("#s-arch"), r = a.getBoundingClientRect(), vh = innerHeight, n = STAGES.length;
     const p = clamp(-r.top / Math.max(1, r.height - vh)), f = Math.min(n - 1e-6, p * n), i = Math.floor(f), s = f - i;
-    const t = REDUCED ? 1 : ease(clamp(s / .3)), b = REDUCED ? 1 : clamp((s - .22) / .62);
+    const t = Motion.reduced() ? 1 : ease(clamp(s / .3)), b = Motion.reduced() ? 1 : clamp((s - .22) / .62);
     const from = rectOf(i === 0 ? "all" : STAGES[i - 1]), to = rectOf(STAGES[i]), vb = camera(from, to, t);
     svg.setAttribute("viewBox", vb.map(v => v.toFixed(1)).join(" "));
     svg.classList.toggle("far", vb[2] > 1700);
@@ -295,5 +298,5 @@
       $$("#arch-index button").forEach(el => { el.classList.toggle("on", +el.dataset.i === cur); el.setAttribute("aria-current", +el.dataset.i === cur ? "step" : "false"); });
     }
   }
-  window.Arch = { build, update };
+  window.Arch = { build, update, reset };
 })();

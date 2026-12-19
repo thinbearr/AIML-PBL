@@ -96,13 +96,6 @@ window.addEventListener("resize", () => {
     }
   });
 });
-function inkPattern(svg, id, color) {
-  const defs = S("defs", {}, svg);
-  const p = S("pattern", {id, width:5, height:5, patternUnits:"userSpaceOnUse"}, defs);
-  S("rect", {width:5,height:5,fill:color}, p);
-  S("path", {d:"M-1 1l2 -2 M0 5l5 -5 M4 6l2 -2", stroke:"var(--bg)",opacity:.52,"stroke-width":1}, p);
-  return "url(#" + id + ")";
-}
 /* o: {series:[{name,color,pts:[[x,y]],dash,dots,width}], xlabel,ylabel,xmax,ymax,xfmt,yfmt,height,marks:[{x,y,label,color}],hlines:[{y,label,color}]} */
 function LineChart(host, o) {
   trackChartWidth(host, () => LineChart(host, o));
@@ -141,7 +134,7 @@ function LineChart(host, o) {
     S("circle", { cx: sx(mk.x), cy: sy(mk.y), r: 6.5, fill: mk.color || "var(--acc2)", stroke: "var(--surface)", "stroke-width": 2 }, svg);
     const left = sx(mk.x) > W / 2, end = sx(mk.x) + (left ? -34 : 34), y = Math.max(32,sy(mk.y)-30);
     S("path",{d:`M${sx(mk.x)} ${sy(mk.y)}L${end} ${y}`,stroke:"var(--ink)",fill:"none"},svg);
-    S("text", { x: end, y: y-3, "text-anchor":left?"end":"start",class:"annotation", style: `fill:${mk.color || "var(--acc2)"};font-weight:600` }, svg).textContent = mk.label;
+    S("text", { x: end, y: y-3, "text-anchor":left?"end":"start",class:"annotation", style: `fill:${mk.color || "var(--acc2)"};font-weight:500` }, svg).textContent = mk.label;
   }
   host.dataset.drawn = "1";
   const cross = S("line", { y1: m.t, y2: H - m.b, stroke: "var(--ink2)", "stroke-width": 1, opacity: 0 }, svg);
@@ -225,7 +218,7 @@ function BarChart(host, o) {
     const svg = S("svg",{width:"100%",height:17,"aria-hidden":true},row.querySelector(".t"));
     const pos = v => Math.max(0,Math.min(100,100*v/(max || 1)))+"%";
     const color = r.color || "var(--acc)";
-    const fill = color === "var(--acc)" ? color : inkPattern(svg,host.id+"-ink-"+i,color);
+    const fill = color;
     const width = pos(r.value);
     const bar = S("rect",{x:0,y:0,width,height:17,fill,class:host.dataset.drawn?"":"ink-bar"},svg);
     const previous = previousWidths?.get(r.label);
@@ -264,7 +257,7 @@ function coverageGroups(host, budgets, strategies, results, selected) {
     strategies.forEach((strategy,i)=>{
       const r=results(strategy,b), mean=r.coverage_mean, sd=r.coverage_std;
       const x=start+(i+.5)*step, color=STRAT[strategy].color;
-      const bar=S("rect",{x:x-step*.4,y:y(mean),width:step*.8,height:base-y(mean),fill:!strategy.startsWith("ml_")?inkPattern(svg,`cov-${j}-${i}`,color):color},svg);
+      const bar=S("rect",{x:x-step*.4,y:y(mean),width:step*.8,height:base-y(mean),fill:color},svg);
       bindMark(bar, `${STRAT[strategy].name} · ${100*b}% budget · ${pc(mean)} coverage ±${nf(sd,1)}`);
       const high=y(mean+sd),low=y(mean-sd);
       S("path",{d:`M${x} ${high}V${low}m-2 0h4M${x-2} ${high}h4`,stroke:"var(--ink)",fill:"none"},svg);
@@ -296,8 +289,8 @@ function ColChart(host, o) {
   }
   o.cols.forEach((c, i) => {
     const x = m.l + i * bw + bw * .18, w = bw * .64;
-    const r = S("rect", { x, y: sy(c.value), width: w, height: Math.max(1, H - m.b - sy(c.value)), rx: 0, fill: inkPattern(svg,host.id+"-ink-"+i,c.color || "var(--acc)") }, svg);
-    S("text", { x: x + w / 2, y: sy(c.value) - 6, "text-anchor": "middle", style: "fill:var(--ink2);font-weight:600" }, svg).textContent = (o.vfmt || (x => nf(x, 1)))(c.value);
+    const r = S("rect", { x, y: sy(c.value), width: w, height: Math.max(1, H - m.b - sy(c.value)), rx: 4, fill: c.color || "var(--acc)" }, svg);
+    S("text", { x: x + w / 2, y: sy(c.value) - 6, "text-anchor": "middle", style: "fill:var(--ink2);font-weight:500" }, svg).textContent = (o.vfmt || (x => nf(x, 1)))(c.value);
     S("text", { x: x + w / 2, y: H - m.b + 16, "text-anchor": "middle" }, svg).textContent = c.label;
     bindMark(r, [c.label, (o.vfmt || nf)(c.value), c.note].filter(v => v != null).join(" · "));
   });
