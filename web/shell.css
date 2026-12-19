@@ -314,3 +314,9 @@ button.opt.on{box-shadow:inset 3px 0 var(--acc);background:var(--acc-soft)}
 .fx-map-actions .breach-btn:hover{background:color-mix(in srgb,var(--bad) 85%,var(--ink));border-color:var(--bad);color:var(--attack-text)}
 .attack-3d-hint{position:static;display:block;padding:5px 14px 10px}
 @media(max-width:680px){.attack-3d{aspect-ratio:1;min-height:290px}}
+
+@media(max-width:920px){
+  #pl-status,#pl-figs,#pl-table,#pl-main :is(a,button,summary,input,[tabindex="0"]){
+    scroll-margin-top:calc(var(--chrome-h,145px) + 145px);
+  }
+}
