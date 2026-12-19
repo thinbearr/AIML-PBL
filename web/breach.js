@@ -92,9 +92,10 @@ function withAttackViews(map, root, hosts, onInspect) {
   transport.innerHTML=`<button class="btn ghost sm" type="button" data-play>Play</button><label for="breach-scrub">Replay progress</label><input type="range" id="breach-scrub" min="0" max="1000" value="0" aria-label="Breach replay progress"><button class="btn ghost sm" type="button" data-skip>Skip to comparison</button>`;
   const readout=document.createElement("div");readout.className="breach-readout";
   readout.innerHTML='<span>See how an illustrative attack spreads through the current inventory before and after the selected patches.</span>';
+  const announcer=document.createElement("span");announcer.className="sr-only";announcer.setAttribute("role","status");
   const note=document.createElement("p");note.className="breach-note";
   note.textContent="Illustrative replay. Each step uses a fixed draw and the host’s modelled risk. Both runs use the same draws.";
-  root.querySelector(".map-key").before(transport,readout,note);
+  root.querySelector(".map-key").before(transport,readout,note,announcer);
   tools.insertAdjacentHTML("beforeend",`<div class="fx-map-actions">
     <div class="seg" role="group" aria-label="Map view"><button type="button" data-view="2d" aria-pressed="true">Atlas</button><button type="button" data-view="3d" aria-pressed="false">3D towers</button></div>
     <button type="button" class="btn sm breach-btn">Simulate breach</button></div>`);
@@ -144,6 +145,7 @@ function withAttackViews(map, root, hosts, onInspect) {
   function clear() {
     stop();replay=null;transport.hidden=true;overlay.clear();view3d?.clearBreach();
     readout.innerHTML='<span>See how an illustrative attack spreads through the current inventory before and after the selected patches.</span>';
+    delete readout.dataset.content;
   }
   function drawReplay() {
     if(!replay || disposed)return;
@@ -154,6 +156,7 @@ function withAttackViews(map, root, hosts, onInspect) {
     if(phase!==replay.phase || t<replay.lastTime){
       overlay.clear();view3d?.clearBreach();
       replay.phase=phase;setWipe(phase==="before"?0:100);
+      announcer.textContent=phase==="before"?"Before patching":"After patching";
     }
     if(t>=sim.end)renderer.settle(sim);else renderer.frame(sim,t);
     replay.lastTime=t;
@@ -168,7 +171,7 @@ function withAttackViews(map, root, hosts, onInspect) {
     const beforeCount=phase==="before"?count:before.reached.size,afterCount=phase==="after"?count:0;
     const content=`<span class="breach-phase">${label}</span><span class="before">Before patching <b>${beforeCount}</b> of ${current.length} hosts reached</span><span class="after">After plan <b>${phase==="before"?"—":afterCount}</b> hosts reached</span>`;
     if(readout.dataset.content!==content){readout.dataset.content=content;readout.innerHTML=content;}
-    if(finished){stop();breachButton.textContent="Replay breach";}
+    if(finished){stop();breachButton.textContent="Replay breach";announcer.textContent=`Comparison: ${before.reached.size} hosts reached before patching and ${after.reached.size} after.`;}
   }
   function tick(now) {
     frame=0;
@@ -184,6 +187,7 @@ function withAttackViews(map, root, hosts, onInspect) {
   }
   function start() {
     if(!replay)return;
+    if(reduced()){replay.time=replay.duration;drawReplay();return;}
     if(replay.time>=replay.duration){replay.time=0;replay.phase=null;}
     replay.playing=true;play.textContent="Pause";
     drawReplay();schedule();

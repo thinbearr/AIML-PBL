@@ -5,7 +5,7 @@ PAGES.network.render = async (view, token) => {
   ST.plan=plan;
   const query=new URLSearchParams(location.hash.split("?")[1]), tiers=["internet","dmz","internal"];
   const visible=new Set(tiers.includes(query.get("tier"))?[query.get("tier")]:tiers);
-  view.innerHTML=head({title:"Where do the patch hours go?",lede:"Set a maintenance budget, then inspect how the plan changes risk on individual hosts."})+`
+  view.innerHTML=head({ page:"network",title:"Where do the patch hours go?",lede:"Set a maintenance budget, then inspect how the plan changes risk on individual hosts."})+`
     <div class="lab-nav"><a href="#/planner">Planner settings</a><a href="#/replay">Compare two strategies</a></div>
     <section class="lab card" aria-label="Live patch-budget map">
       <header class="lab-title"><div><span class="figure-label">Current inventory</span><h2>Host risk atlas</h2></div><span class="lab-meta">${esc(STRAT[plan.strategy].name)} · ${nf(plan.hosts.length)} hosts</span></header>
@@ -18,7 +18,7 @@ PAGES.network.render = async (view, token) => {
           <input id="risk-wipe" type="range" min="0" max="100" value="100"><div><span>Before patching</span><span>After plan</span></div></div>
       </div><aside class="lab-controls">
         <label class="figure-label" for="live-budget">Patch budget</label><div class="budget-value"><output id="budget-pct" for="live-budget">${budgetPercent(plan.pct)}</output><small>%</small></div>
-        <input id="live-budget" type="range" step="any" min="5" max="40" value="${plan.pct}">
+        <input id="live-budget" type="range" step="any" min="0" max="40" value="${plan.pct}">
         <div class="budget-adjust"><span id="budget-limit" class="small"></span><button class="btn ghost sm" id="add-hours">+10 hours</button></div><div id="map-totals"></div><p id="budget-change" class="lab-status" role="status"></p>
         <label class="f" for="n-host">Inspect host</label><select id="n-host"></select><button id="inspect-host" class="btn">Inspect selected host</button>
       </aside></div>
@@ -29,7 +29,8 @@ PAGES.network.render = async (view, token) => {
   const root=view.querySelector(".lab"), find=s=>root.querySelector(s);
   const slider=find("#live-budget"), picker=find("#n-host"), status=find("#budget-change");
   const map=withAttackViews(mountRiskMap(find("#n-svg"),plan.hosts,(h,marker)=>inspect(h,marker)),root,plan.hosts,(h,marker)=>inspect(h,marker));
-  let selected, revision=0, solving=false;
+  let selected, revision=0, solving=false, request, timer;
+  onPageLeave(()=>{clearTimeout(timer);request?.abort();++revision;});
   const live=()=>root.isConnected && token===_routeToken;
   const signed=(value,d=1)=>(value>0?"+":"")+nf(value,d);
   function totals() {
@@ -64,7 +65,8 @@ PAGES.network.render = async (view, token) => {
   async function solve(ticket,pct) {
     if(ticket!==revision || !live()) return;
     try {
-      const next=await api("/api/plan",{...planParams(),pct});
+      request=new AbortController();
+      const next=await api("/api/plan",{...planParams(),pct},"GET",request.signal);
       if(!live() || ticket!==revision) return;
       const prior=plan, covered=new Set(prior.hosts.filter(h=>h.patched).map(h=>h.i));
       const added=new Set(next.hosts.filter(h=>h.patched && !covered.has(h.i)).map(h=>h.i));
@@ -78,14 +80,13 @@ PAGES.network.render = async (view, token) => {
       status.textContent=`Showing the ${budgetPercent(plan.pct)}% plan. ${error.message}`;
     }
   }
-  const deferred=debounce(solve,220);
   function queueBudget(pct) {
     slider.value=pct;
     find("#add-hours").disabled=true;
     solving=true;find("#inspect-host").disabled=true;
     find("#budget-pct").textContent=budgetPercent(pct);find("#budget-limit").textContent=nf(plan.total_cost*pct/100,1)+" patch-hours available";
     status.textContent=`Solving at ${budgetPercent(pct)}%. The map shows the last completed plan at ${budgetPercent(plan.pct)}%.`;
-    deferred(++revision,pct);
+    request?.abort();clearTimeout(timer);const ticket=++revision;timer=setTimeout(()=>solve(ticket,pct),180);
   }
   slider.oninput=()=>queueBudget(Number(Number(slider.value).toFixed(2)));
   find("#add-hours").onclick=()=>queueBudget((plan.budget+10)/plan.total_cost*100);
@@ -122,18 +123,19 @@ async function loadHostDetail(body,host,plan,requestedPatch) {
       <h3>Risk on this host</h3><p class="host-risk">${nf(host.initial,2)} <span>→</span> ${nf(host.residual,2)}</p>
       <p class="sub">${record.parent?`Upstream host ${esc(record.parent)}. `:""}${record.children} downstream hosts.</p>
       <h3>Follow one patch</h3><label class="f" for="walk-patch">Candidate patch on ${esc(host.host)}</label><select id="walk-patch"></select>
-      <div class="patch-story"></div><details class="host-list"><summary>All candidate patches (${patches.length})</summary><div class="tw"><table><thead><tr><th>Product</th><th>Benefit</th><th>Hours</th><th>Decision</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${esc(p.product)}</td><td>${nf(p.benefit,2)}</td><td>${nf(p.cost,1)}</td><td>${selectedIds.has(p.patch_id)?"Selected":"Skipped"}</td></tr>`).join("")}</tbody></table></div></details>`;
+      <div class="patch-story"></div><details class="host-list"><summary>All candidate patches (${patches.length})</summary><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th>Product</th><th>Benefit</th><th>Hours</th><th>Decision</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${esc(p.product)}</td><td>${nf(p.benefit,2)}</td><td>${nf(p.cost,1)}</td><td>${selectedIds.has(p.patch_id)?"Selected":"Skipped"}</td></tr>`).join("")}</tbody></table></div></details>`;
     const picker=body.querySelector("#walk-patch"), story=body.querySelector(".patch-story");
     picker.replaceChildren(...patches.map(p=>new Option(p.product+" · #"+p.patch_id,p.patch_id)));
     if(!patches.length) {picker.disabled=true;story.textContent="This host has no candidate patches.";return;}
     const first=patches.find(p=>p.patch_id===requestedPatch)||patches.find(p=>selectedIds.has(p.patch_id))||patches[0];
     picker.value=first.patch_id;
-    let version=0;
+    let version=0, request;
     async function walk() {
+      request?.abort();request=new AbortController();
       const ticket=++version;
       story.textContent="Loading patch evidence…";
       try {
-        const detail=await api("/api/patch",{id:picker.value,inventory_id:plan.inventory_id});
+        const detail=await api("/api/patch",{id:picker.value,inventory_id:plan.inventory_id},"GET",request.signal);
         if(isOpen() && ticket===version) renderPatchStory(story,detail,plan,selectedIds);
       } catch(error) {if(isOpen()&&ticket===version) story.textContent=error.message;}
     }

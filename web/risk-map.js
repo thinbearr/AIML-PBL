@@ -110,7 +110,7 @@ function mountRiskMap(svg, hosts, onInspect) {
       const e=entries.get(h.i);
       e.h=h; colour(e);
       e.group.setAttribute("aria-label",`Inspect ${h.host}, ${h.exposure}. Risk before ${nf(h.initial,2)}, after ${nf(h.residual,2)}.`);
-      if(newHosts.has(h.i) && enabled.has(h.exposure) && !Motion.reduced())
+      if(newHosts.has(h.i) && enabled.has(h.exposure) && !Motion.reduced() && Element.prototype.animate)
         e.group.querySelector(".change-ring").animate([{r:"7px",opacity:1},{r:"17px",opacity:0}],{duration:1050});
     }
   }

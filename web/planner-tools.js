@@ -1,4 +1,4 @@
-﻿/* Plain-language reference and the printable plan are shared UI features. */
+/* Plain-language reference and the printable plan are shared UI features. */
 function openGlossary() {
   const definitions = [
     ["CVSS","Common Vulnerability Scoring System. A severity score describing the technical impact and conditions of a vulnerability."],
@@ -15,10 +15,10 @@ function renderPrintPlan(plan, settings) {
   const sheet = document.createElement("section");
   sheet.className = "print-plan";
   const status = value => value ? "On" : "Off";
-  sheet.innerHTML = `<h1>Maintenance patch plan</h1><p>Generated ${esc(new Date().toLocaleString())} · ${REAL()?"Real study":"Synthetic study"} · ${esc(ST.meta.source || "Current inventory")}</p>
+  sheet.innerHTML = `<h1>Maintenance patch plan</h1><p>Generated ${esc(new Date().toLocaleString())} · ${REAL()?"Real study":"Synthetic study"} · ${ST.meta.source==="upload"?esc(ST.meta.name||"Uploaded inventory"):"Simulated inventory"}</p>
     <h2>Plan settings</h2><p>${esc(STRAT[plan.strategy].name)} · Budget ${budgetPercent(plan.pct)}% (${nf(plan.budget,1)} h) · Downtime window ${settings.dt}%</p>
     <p>Dependencies ${status(settings.deps)} · Attack paths ${status(settings.ext)} · Reboot batching ${status(settings.batch_dt)} · HA limits ${status(settings.ha_groups)} · Robust budget ${status(settings.robust_sigma)} · Three objectives ${status(settings.obj3)} · Hindsight ${status(settings.hindsight)}</p>
-    <h2>Plan totals</h2><p>${nf(plan.n_selected)} patches · ${nf(plan.hosts_touched)} hosts · ${nf(plan.cost_used,1)} h used · ${nf(plan.downtime_used,1)} h downtime · ${pc(plan.risk_removed_pct)} modelled risk removed${settings.ext?" · "+pc(plan.ext_removed_pct)+" attack-path-aware risk removed":""}</p>
+    <h2>Plan totals</h2><p>${nf(plan.n_selected)} patches · ${nf(plan.hosts_touched)} hosts · ${nf(plan.cost_used,1)} h used · ${nf(plan.downtime_used,1)} h downtime · ${pc(plan.risk_removed_pct)} modelled risk removed${settings.ext?" · "+pc(plan.ext_removed_pct)+" attack-path-aware risk removed":""}${settings.hindsight && plan.exposure_coverage_pct!=null?" · "+pc(plan.exposure_coverage_pct)+" later-exploited exposures covered":""}</p>
     <h2>Recommended patches</h2><p>Modelled benefit and estimated costs. Follow recorded prerequisites before dependent patches.</p>
     <table><thead><tr><th>Patch</th><th>Host / product</th><th>Top CVE</th><th>Hours</th><th>Benefit</th><th>Requires</th></tr></thead><tbody>${[...plan.plan].sort((a,b)=>b.benefit-a.benefit).map(row=>`<tr><td>${esc(row.patch_id)}</td><td>${esc(row.host)}<br>${esc(row.product)}</td><td>${esc(row.top_cve)}</td><td>${nf(row.cost,1)}</td><td>${nf(row.benefit,2)}</td><td>${row.requires>=0?esc(row.requires):"—"}</td></tr>`).join("")}</tbody></table>`;
   document.body.append(sheet);
@@ -26,10 +26,10 @@ function renderPrintPlan(plan, settings) {
 
 /* Capture all geometry before changing the DOM, then animate the new positions. */
 function capturePlanMotion(root) {
-  if (Motion.reduced()) return null;
+  if (Motion.reduced() || !Element.prototype.animate) return null;
   const rows = new Map($$("[data-row-key]",root).map(row=>[row.dataset.rowKey,{rect:row.getBoundingClientRect(),html:row.innerHTML}]));
   const figs = new Map($$(".fig",root).map(fig=>[fig.querySelector(".fig-label")?.textContent,{
-    value:fig.querySelector(".fig-value")?.textContent,
+    value:fig.querySelector(".fig-value:not(.departing-value)")?.textContent, html:fig.querySelector(".fig-value:not(.departing-value)")?.innerHTML,
     width:parseFloat(fig.querySelector(".fig-meter i")?.style.width || 0)
   }]));
   return {rows,figs};
@@ -58,11 +58,25 @@ function animatePlanMotion(root, before) {
   for (const fig of $$(".fig",root)) {
     const old=before.figs.get(fig.querySelector(".fig-label")?.textContent);
     if (!old) continue;
-    const value=fig.querySelector(".fig-value"), meter=fig.querySelector(".fig-meter i");
-    if (value && old.value!==value.textContent) value.animate([{opacity:.15,transform:"translateY(6px)"},{opacity:1,transform:"none"}],options);
+    const value=fig.querySelector(".fig-value:not(.departing-value)"), meter=fig.querySelector(".fig-meter i");
+    if(value && old.value!==value.textContent) {
+      const departing=document.createElement("div");
+      departing.className="fig-value departing-value";departing.setAttribute("aria-hidden","true");
+      departing.innerHTML=old.html;
+      // The old value is positioned at the new value's grid slot and exits without affecting layout.
+      value.before(departing);
+      const animation=departing.animate([{opacity:1,transform:"none"},{opacity:0,transform:"translateY(-9px)"}],options);
+      animation.onfinish=()=>departing.remove();
+      value.animate([{opacity:0,transform:"translateY(9px)"},{opacity:1,transform:"none"}],options);
+    }
     if (meter) {
       const end=parseFloat(meter.style.width);
-      if (end>0 && end!==old.width) meter.animate([{transform:`scaleX(${old.width/end})`},{transform:"scaleX(1)"}],options);
+      if(end>0&&end!==old.width)meter.animate([{transform:`scaleX(${old.width/end})`},{transform:"scaleX(1)"}],options);
+      else if(end===0&&old.width>0){
+        meter.style.width=old.width+"%";
+        const animation=meter.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)"}],{...options,fill:"forwards"});
+        animation.onfinish=()=>{meter.style.width="0%";animation.cancel();};
+      }
     }
   }
 }
@@ -73,7 +87,7 @@ function rememberSelection(host, patchId, element) {
 }
 async function followSelection(host, patchId, marker) {
   const travel = selectionTravel; selectionTravel = null;
-  if (!travel || travel.host!==host || travel.patchId!==patchId || !marker || Motion.reduced()) return;
+  if (!travel || travel.host!==host || travel.patchId!==patchId || !marker || Motion.reduced() || !Element.prototype.animate) return;
   const target = marker.getBoundingClientRect();
   if (!target.width || !target.height) return;
   const label = document.createElement("span");

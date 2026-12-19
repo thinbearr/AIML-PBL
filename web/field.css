@@ -76,7 +76,6 @@ button:is(.opt,.toggle):is(:hover,:focus-visible){background:var(--bg2)}
 .data-fold summary{padding:8px 0;color:var(--acc);font:500 .85rem var(--mono)}
 .data-fold .tw{max-height:16rem}
 .data-fold th{cursor:inherit}
-.rv:focus-within{opacity:1;translate:none}
 @media(hover:hover) and (pointer:fine){
   .atlas-screen{cursor:grab}
   .atlas-screen.orbiting{cursor:grabbing}

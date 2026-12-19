@@ -1,7 +1,7 @@
 /* Step 7: upload an inventory or a scanner export and run the pipeline on it. */
 PAGES.upload.render = async v => {
   const real = REAL();
-  v.innerHTML = head({ kick: "Step 7 · Bring your own network", title: "Upload an inventory. Watch the pipeline run on it.",
+  v.innerHTML = head({ page:"upload", kick: "Step 7 · Bring your own network", title: "Upload an inventory. Watch the pipeline run on it.",
     lede: "Drop in a CSV of hosts and their software (with versions, if you have them) or a vulnerability-scanner export. The site matches it to the CVE data, scores every CVE and builds the patch problem for your network.",
     explain: { what: "A file upload that turns an asset list or scanner findings into the same structures the simulator creates: hosts with exposure and criticality, candidate patches with benefit and cost, and dependencies.",
       why: "This is the real-implementation moment: everything downstream — planner, optimizers, network view, Pareto lab — now runs on <i>your</i> data, not a generated network.",
@@ -12,7 +12,7 @@ PAGES.upload.render = async v => {
         <a class="btn ghost" href="/sample_inventory.csv" download="sample_inventory.csv">↓ Inventory CSV</a><button class="btn ghost" id="dlfindings">↓ Scanner CSV</button><button class="btn ghost" id="dlsbom">↓ SBOM JSON</button>
         <button class="btn ghost" id="reset">Reset to simulated network</button></div></div>
       <div class="card mt"><h3>Lab notebook</h3><p class="sub">What the server does with your file, step by step.</p><div class="term" id="term"><div class="entry">Awaiting inventory file</div></div></div></div>
-    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Accepted inputs &amp; columns</h3><p class="sub">Upload CSV (with flexible headers) or <b>Trivy / CycloneDX / SPDX / Grype JSON</b>. Use <b>host</b> plus <b>software</b> or <b>cve</b>; the rest are optional.</p><div class="tw" style="max-height:none"><table><tbody>
+    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Accepted inputs &amp; columns</h3><p class="sub">Upload CSV (with flexible headers) or <b>Trivy / CycloneDX / SPDX / Grype JSON</b>. Use <b>host</b> plus <b>software</b> or <b>cve</b>; the rest are optional.</p><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><tbody>
       <tr><td class="mono">host</td><td>hostname, asset, server, ip …</td></tr>
       <tr><td class="mono">software</td><td>product, application, package … (e.g. "Apache HTTP Server 2.4.51", "linux_kernel", "redis")</td></tr>
       <tr><td class="mono">version</td><td>installed version, or inside the software name <span class="mut">(optional)</span></td></tr>
@@ -42,7 +42,7 @@ PAGES.upload.render = async v => {
     term.scrollTop = term.scrollHeight;
   };
   const list = (rows, f, max = 4) => rows.slice(0, max).map(f).join(", ") + (rows.length > max ? " …" : "");
-  const show = async r => {
+  const show = async (r,refresh=false) => {
     const rp = r.report, ex = rp.exposure || {}, m = rp.matching || {}, op = rp.operational || {};
     const lines = [["cmd", `Analyse ${r.meta.name || "inventory"}  (${nf(rp.rows)} rows)`],
       ["ok", `✓ columns → ${Object.entries(rp.columns).map(([k, c]) => `${k}=${c}`).join("  ")}`],
@@ -63,7 +63,7 @@ PAGES.upload.render = async v => {
     if ((rp.dropped_requirements || []).length) lines.push(["warn", `✗ ignored ${rp.dropped_requirements.length} prerequisites that name no patch on the same host`]);
     lines.push(["ok", "✓ planner, network view and optimizers now use this inventory"]);
     await log(lines);
-    window.refreshToolPlanner?.();
+    if(refresh)window.refreshToolPlanner?.();
     const howRows = [["Scanner findings", m.findings || 0, "CVE ids taken as-is"], ["Version-matched", m.versioned || 0, real ? "NVD CPE version ranges" : "—"],
       ["Assumed (no version)", m.assumed || 0, "all open CVEs of the product"], ["No known CVE", m.not_affected_total || 0, "installed version not affected"],
       ["Patched by the OS update", m.serviced_by_os_total || 0, "e.g. IIS on Windows"]];
@@ -72,28 +72,37 @@ PAGES.upload.render = async v => {
       fig({ kind: "count", label: "Products matched", value: nf(rp.products), sub: rp.unmatched_total ? `<span class="tag warn">${nf(rp.unmatched_total)} rows skipped</span>` : "all rows matched" }),
       fig({ kind: "count", label: "Open CVEs attached", value: nf(rp.cves), sub: `${nf(rp.instances)} host–CVE instances` }),
       fig({ kind: "count", label: "Candidate patches", value: nf(rp.patches), sub: `${nf(rp.total_cost)} h to apply them all` })])}</div>
-      <div class="grid g2 mt"><div class="card"><h3>How CVEs were attached</h3><p class="sub">Host/product pairs by evidence type</p><div class="tw" style="max-height:none"><table><thead><tr><th>Evidence</th><th class="num">Pairs</th><th>Meaning</th></tr></thead><tbody>${howRows.map(([a, b, c]) => `<tr><td>${a}</td><td class="num"><b>${b}</b></td><td class="mut">${c}</td></tr>`).join("")}</tbody></table></div>
+      <div class="grid g2 mt"><div class="card"><h3>How CVEs were attached</h3><p class="sub">Host/product pairs by evidence type</p><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th>Evidence</th><th class="num">Pairs</th><th>Meaning</th></tr></thead><tbody>${howRows.map(([a, b, c]) => `<tr><td>${a}</td><td class="num"><b>${b}</b></td><td class="mut">${c}</td></tr>`).join("")}</tbody></table></div>
         ${m.unknown_cves?.length ? `<h3 class="mt">CVE ids not in the dataset</h3><div class="chips">${m.unknown_cves.map(u => `<span class="tag bad">✗ ${esc(u.cve_id)} ×${u.rows}</span>`).join("")}</div>` : ""}
-        ${rp.mapping.length ? `<h3 class="mt">How your software names were matched</h3><div class="tw" style="max-height:260px"><table><thead><tr><th>You wrote</th><th>Matched to</th><th class="num">Rows</th></tr></thead><tbody>${rp.mapping.map(x => `<tr><td>${esc(x.raw)}</td><td class="mono" style="color:var(--acc)">✓ ${esc(x.product)}</td><td class="num">${x.rows}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${rp.mapping.length ? `<h3 class="mt">How your software names were matched</h3><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:260px"><table><thead><tr><th>You wrote</th><th>Matched to</th><th class="num">Rows</th></tr></thead><tbody>${rp.mapping.map(x => `<tr><td>${esc(x.raw)}</td><td class="mono" style="color:var(--acc)">✓ ${esc(x.product)}</td><td class="num">${x.rows}</td></tr>`).join("")}</tbody></table></div>` : ""}
         ${rp.unmatched.length ? `<h3 class="mt">Not recognised</h3><div class="chips">${rp.unmatched.map(u => `<span class="tag bad">✗ ${esc(u.raw)} ×${u.rows}</span>`).join("")}</div>` : ""}</div>
-      <div class="card"><h3>Riskiest hosts before any patching</h3><p class="sub">Sum of patch benefits on the host: criticality × exposure × P(at least one CVE of each product is exploited).</p><div class="tw" style="max-height:300px"><table><thead><tr><th>Host</th><th>Exposure</th><th class="num">Crit</th><th class="num">Risk</th></tr></thead><tbody>${rp.top_hosts.map(h => `<tr><td class="mono">${esc(h.host)}</td><td>${expTag(h.exposure)}</td><td class="num">${h.criticality}</td><td class="num"><b>${nf(h.initial_risk, 2)}</b></td></tr>`).join("")}</tbody></table></div>
+      <div class="card"><h3>Riskiest hosts before any patching</h3><p class="sub">Sum of patch benefits on the host: criticality × exposure × P(at least one CVE of each product is exploited).</p><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:300px"><table><thead><tr><th>Host</th><th>Exposure</th><th class="num">Crit</th><th class="num">Risk</th></tr></thead><tbody>${rp.top_hosts.map(h => `<tr><td class="mono">${esc(h.host)}</td><td>${expTag(h.exposure)}</td><td class="num">${h.criticality}</td><td class="num"><b>${nf(h.initial_risk, 2)}</b></td></tr>`).join("")}</tbody></table></div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><a class="btn" href="#/planner">Open the patch planner →</a><a class="btn ghost" href="#/network">See your network</a></div></div></div>`;
   };
+  let busy=false;
+  const setUploading=on=>{
+    busy=on;
+    for(const id of ["usesample","usefindings","usesbom","reset","file"]){const el=$("#"+id,v);if(el)el.disabled=on;}
+    $("#drop",v)?.setAttribute("aria-disabled",String(on));
+  };
   const send = async (text, name) => {
+    if(busy||!result.isConnected)return;
+    setUploading(true);
     result.innerHTML = "";
     await log([["cmd", `Upload ${name}  (${nf(text.length)} bytes)`], ["ok", "parsing, matching software and CVE ids"]]);
     try {
       const j = await api("/api/upload", {csv: text, name, inventory_id: ST.meta.inventory_id}, "POST");
       ST.meta = j.meta; ST.plan = null; ST.strategies = null; updatePill(); toast(`Loaded ${j.report.hosts} hosts, ${j.report.patches} patches`);
-      if (result.isConnected) await show(j);
-    } catch (e) { await log([["cmd", `Upload ${name}`], ["err", `✗ ${e.message}`], ["warn", "Note · the file needs a host column plus a software or cve column"]]); }
+      if (result.isConnected) await show(j,true);else route(true);
+    } catch (e) { if(result.isConnected) await log([["cmd", `Upload ${name}`], ["err", `✗ ${e.message}`], ["warn", "Note · the file needs a host column plus a software or cve column"]]); }
+    finally {if(result.isConnected)setUploading(false);}
   };
   const findings = () => api("/api/sample_findings");
   const sbomSample = () => api("/api/sample_sbom");
-  const pick = async f => { if (f) send(await f.text(), f.name); };
+  const pick = async f => { if (f&&!busy) send(await f.text(),f.name); };
   const drop = $("#drop"), file = $("#file");
-  drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") {e.preventDefault(); file.click();} };
-  drop.onclick = e => { if (e.target !== file) file.click(); }; file.onchange = () => pick(file.files[0]);
+  drop.onkeydown = e => { if (!busy&&(e.key === "Enter" || e.key === " ")) {e.preventDefault(); file.click();} };
+  drop.onclick = e => { if (!busy&&e.target !== file) file.click(); }; file.onchange = () => pick(file.files[0]);
   ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", e => pick(e.dataTransfer.files[0]));
@@ -111,10 +120,12 @@ PAGES.upload.render = async v => {
     } catch (e) { toast(e.message); }
   };
   $("#reset").onclick = async () => {
+    if(busy)return;setUploading(true);
     try {
       ST.meta = await api("/api/inventory", {inventory_id: ST.meta.inventory_id}, "POST"); ST.plan = null; ST.strategies = null; updatePill(); result.innerHTML = "";
       await log([["cmd", "Reset"], ["ok", `✓ back to the simulated network (${ST.meta.hosts} hosts)`]]); toast("Reset to simulated network");
-    } catch (e) { toast(e.message); }
+      if(result.isConnected)window.refreshToolPlanner?.();else route(true);
+    } catch (e) { toast(e.message); } finally {if(result.isConnected)setUploading(false);}
   };
   if (ST.meta.source === "upload" && ST.meta.report) show({ report: ST.meta.report, meta: ST.meta });
 };

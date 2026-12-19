@@ -50,7 +50,7 @@ const STAGES = () => [
     bullets: ["Runs on a laptop with no internet and no GPU.", "Every number you see comes from the pipeline files — nothing is hard-coded.", "Uploads accept inventories with versions or scanner findings; team mode adds sign-in and shared workspaces."] },
 ];
 PAGES.pipeline.render = v => {
-  v.innerHTML = head({ kick: "Step 2 · How it works", title: "Six scripts, one pipeline", lede: "Each stage reads the file the previous stage wrote, so every piece can be tested and explained on its own.",
+  v.innerHTML = head({ page:"pipeline", kick: "Step 2 · How it works", title: "Six scripts, one pipeline", lede: "Each stage reads the file the previous stage wrote, so every piece can be tested and explained on its own.",
     explain: { what: "The architecture of the whole project as a left-to-right flow. Click any stage to see its inputs, outputs and design decisions.", why: "A modular chain let us swap the synthetic data for real NVD/KEV/EPSS data, or ILP for NSGA-II, without touching anything else.", say: "Walk left to right. Stress that the model output (p_exploit) is the only thing the network stage needs — that is the interface between ML and optimization." } }) +
     `<div class="card"><svg viewBox="0 0 1120 190" width="100%" id="arch"></svg><p class="caption">Each stage passes its output to the next. Select a stage to inspect its inputs and decisions.</p></div><div class="card mt" id="stage-detail"></div>
     <div class="grid g2 mt"><div class="card"><h3>Data-integrity rules</h3><p class="sub">These keep the evaluation honest — and are the first thing an examiner will probe.</p>
@@ -96,7 +96,7 @@ PAGES.data.render = async (v, token) => {
   const d = await api("/api/data");
   const cols = { train: "var(--ink)", val: "var(--mut)", test: "var(--ink2)" };
   if (token !== _routeToken) return;
-  v.innerHTML = head({ kick: "Step 3 · Data & labels", title: "What the model learns from — and what it must never see", lede: "Features come from the vulnerability record at publication time. The label comes later: did CISA add it to the Known Exploited Vulnerabilities catalog within a year?",
+  v.innerHTML = head({ page:"data", kick: "Step 3 · Data & labels", title: "What the model learns from — and what it must never see", lede: REAL() ? "The historical study uses NVD records that may include later enrichment. The outcome is whether CISA added a CVE to KEV within a year. Live scoring uses a separate receipt-aware model." : "The generated records use the study schema and a synthetic exploitation label.",
     explain: { what: "The CVE corpus, how it is split by date into train / validation / test, and how rare the positive (exploited) class is.", why: "KEV positives are rare, so high accuracy alone tells us little. A random split would mix future observations into training. Time-based splitting mimics real deployment.", say: "Point at the timeline: the test period starts after both training and validation end. Then show that CVSS bands barely separate exploited from non-exploited CVEs." } }) +
     `${figs([
       fig({ kind: "count", label: "CVEs in corpus", value: nf(d.total), sub: `after 12-month censoring${d.download_date ? ` · labels as of ${esc(d.download_date)}` : ""}` }),
@@ -133,7 +133,7 @@ PAGES.model.render = async (v, token) => {
   const testBest = selRows.filter(k => M[k].selection_score != null).reduce((a, k) => !a || M[k].pr_auc > M[a].pr_auc ? k : a, null);
   const chosenHow = years.length === 2 ? `the best mean PR-AUC over the ${years[0]} and ${years[1]} validation years` : "the best validation-year PR-AUC";
   if (token !== _routeToken) return;
-  v.innerHTML = head({ kick: "Step 4 · Exploit-probability model", title: "From a CVE record to a calibrated probability", lede: "Cost-sensitive tree models predict P(exploited within a year). A missed exploited CVE is far more expensive than a false alarm — and the probabilities are calibrated so they can be multiplied into risk.",
+  v.innerHTML = head({ page:"model", kick: "Step 4 · Exploit-probability model", title: "From a CVE record to a calibrated probability", lede: "Cost-sensitive tree models predict P(exploited within a year). A missed exploited CVE is far more expensive than a false alarm — and the probabilities are calibrated so they can be multiplied into risk.",
     explain: { what: "Test-period performance of every model against the CVSS-only and EPSS baselines, calibration, feature importances and a live cost-ratio slider.", why: "Accuracy would reward predicting 'never exploited'. PR-AUC and recall@100 measure what a patch team needs: are the exploited CVEs near the top of the list?", say: stacked ? "Walk the model-selection table: each candidate is judged across two rolling validation years, the winner is stacked with EPSS, and only then is the untouched test year scored. Finish on the cost-ratio slider." : "Show RF beating CVSS. Then be upfront: EPSS wins here because it carries richer signals — the synopsis predicts exactly that. Finish on the cost-ratio slider." } }) +
     `${figs([
       fig({ kind: "model", hero: true, label: "Planner model PR-AUC", value: nf(pm.pr_auc, 3), better: "up",
@@ -149,15 +149,15 @@ PAGES.model.render = async (v, token) => {
     <div class="callout mt">${stacked
       ? `<b>${esc(baseName)}</b> had ${chosenHow}, so it is the planner's base model. On its own it scores ${nf(base.pr_auc, 3)} on the test year versus EPSS's ${nf(M.epss_baseline.pr_auc, 3)}: EPSS sees exploit chatter and telemetry that NVD fields cannot. The two make different mistakes, so the planner uses a <b>stack</b> of both, fitted on the validation year: <b>${nf(pm.pr_auc, 3)}</b> on the untouched test year. EPSS enters only as it was known within 31 days of publication. Stacker weights: ${Object.entries(pm.coefficients || {}).map(([k, w]) => `${esc(k.replace(/_/g, " "))} ${nf(w, 2)}`).join(" · ")}.`
       : `<b>${esc(baseName)}</b> had ${chosenHow}, so the planner uses it. EPSS ranks higher than our models here. That is expected and reported as-is: EPSS uses signals (exploit chatter, telemetry) that NVD fields cannot provide, so it is a <b>competing baseline, never a feature</b> in this study.`}</div>
-    <div class="grid g2 mt"><div class="card"><h3>Model selection</h3><p class="sub">${years.length === 2 ? `Rolling temporal validation: each model is fitted on the years before ${years[0]} and scored on ${years[0]}, then fitted up to ${years[0]} and scored on ${years[1]}. Ranked by the mean.` : "Chosen on the validation year."} The test year is scored only afterwards.</p><div class="tw" style="max-height:none"><table><thead><tr><th>Model</th>${years.length === 2 ? `<th class="num">${years[0]}</th><th class="num">${years[1]}</th><th class="num">Mean</th>` : `<th class="num">Val</th>`}<th class="num">Test</th></tr></thead><tbody>${selRows.map(k => `<tr${k === baseKey ? ' class="sel"' : ""}><td>${esc(modelNames[k])}${k === baseKey ? ' <span class="tag acc">chosen</span>' : ""}<div class="small mut">${M[k].features ?? ""} features</div></td>${years.length === 2 ? `<td class="num">${M[k].fold_a_pr_auc != null ? nf(M[k].fold_a_pr_auc, 3) : "–"}</td><td class="num">${nf(M[k].val_pr_auc, 3)}</td><td class="num"><b>${M[k].selection_score != null ? nf(M[k].selection_score, 3) : "–"}</b></td>` : `<td class="num"><b>${nf(M[k].val_pr_auc, 3)}</b></td>`}<td class="num">${nf(M[k].pr_auc, 3)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="grid g2 mt"><div class="card"><h3>Model selection</h3><p class="sub">${years.length === 2 ? `Rolling temporal validation: each model is fitted on the years before ${years[0]} and scored on ${years[0]}, then fitted up to ${years[0]} and scored on ${years[1]}. Ranked by the mean.` : "Chosen on the validation year."} The test year is scored only afterwards.</p><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th>Model</th>${years.length === 2 ? `<th class="num">${years[0]}</th><th class="num">${years[1]}</th><th class="num">Mean</th>` : `<th class="num">Val</th>`}<th class="num">Test</th></tr></thead><tbody>${selRows.map(k => `<tr${k === baseKey ? ' class="sel"' : ""}><td>${esc(modelNames[k])}${k === baseKey ? ' <span class="tag acc">chosen</span>' : ""}<div class="small mut">${M[k].features ?? ""} features</div></td>${years.length === 2 ? `<td class="num">${M[k].fold_a_pr_auc != null ? nf(M[k].fold_a_pr_auc, 3) : "–"}</td><td class="num">${nf(M[k].val_pr_auc, 3)}</td><td class="num"><b>${M[k].selection_score != null ? nf(M[k].selection_score, 3) : "–"}</b></td>` : `<td class="num"><b>${nf(M[k].val_pr_auc, 3)}</b></td>`}<td class="num">${nf(M[k].pr_auc, 3)}</td></tr>`).join("")}</tbody></table></div>
       ${testBest && testBest !== baseKey ? `<p class="small" style="color:var(--ink2);margin:10px 0 0">Best on the test year: <b>${esc(modelNames[testBest])}</b> (${nf(M[testBest].pr_auc, 3)}). It is not used, because choosing by test results would make the test score meaningless.${REAL() && testBest.includes("bert") ? " Its edge comes from the 2024 data: about 1 in 5 CVEs published in 2024 has no product data in NVD (its enrichment backlog), and the CySecBERT description features still name the product." : ""}</p>` : ""}</div>
     <div class="card"><h3>${tm ? "Deep-learning text encoder" : "Model artifacts"}</h3>${tm ? `<p class="sub">Each CVE description is read by <b>CySecBERT</b>, a ${esc(tm.parameters)}-parameter BERT pretrained on cybersecurity text.</p><ul class="small" style="color:var(--ink2);margin:0 0 12px;padding-left:18px"><li>${tm.dimensions}-number meaning vector per description (${esc(tm.pooling)}, first ${tm.max_tokens} tokens)</li><li>reduced to ${tm.pca_components} principal components (${nf(tm.pca_variance_explained * 100, 1)}% of the variance), fitted on the training years</li><li>combined with the CVSS, CWE, vendor and keyword features</li></ul>` : `<p class="sub">Files that make up the trained pipeline.</p>`}
-      <div class="tw" style="max-height:none"><table><tbody>${(m.artifacts || []).map(a => `<tr><td><span class="mono small" style="word-break:break-all">${esc(a.path)}</span><div class="small mut">${esc(a.what)}</div></td><td class="num" style="white-space:nowrap"><b>${nf(a.mb, 1)} MB</b></td></tr>`).join("")}<tr><td><b>Total</b></td><td class="num" style="white-space:nowrap"><b>${nf((m.artifacts || []).reduce((t, a) => t + a.mb, 0), 1)} MB</b></td></tr></tbody></table></div></div></div>
+      <div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><tbody>${(m.artifacts || []).map(a => `<tr><td><span class="mono small" style="word-break:break-all">${esc(a.path)}</span><div class="small mut">${esc(a.what)}</div></td><td class="num" style="white-space:nowrap"><b>${nf(a.mb, 1)} MB</b></td></tr>`).join("")}<tr><td><b>Total</b></td><td class="num" style="white-space:nowrap"><b>${nf((m.artifacts || []).reduce((t, a) => t + a.mb, 0), 1)} MB</b></td></tr></tbody></table></div></div></div>
     <div class="grid g2 mt"><div class="card"><h3>Cost-sensitive threshold</h3><p class="sub">Choose the cut-off that minimises <span class="mono">FN×cost + FP×1</span> on the validation set, then judge it on the test set.</p>
       <label class="f" for="ratio">Cost of a missed exploit vs a false alarm <span class="val" id="r-val">50 : 1</span></label><input type="range" id="ratio" min="0" max="100" value="68"><div id="thr" style="margin-top:14px"></div></div>
     <div class="card"><h3>Calibration (test)</h3><p class="sub">Predicted probability vs observed rate. On the diagonal = trustworthy as a risk value.</p><div id="m-cal"></div><p class="small mut" style="margin:8px 0 0">${stacked ? `Planner probabilities (${esc(pm.name || "planner")}): Brier <b>${nf(pm.brier_calibrated, 4)}</b> vs <b>${nf(rf.brier_calibrated, 4)}</b> for ${esc(baseName)} alone.` : `Brier score ${nf(rf.brier_raw, 4)} (raw scores) → <b>${nf(pm.brier_calibrated, 4)}</b> after isotonic calibration.`}</p></div></div>
     <div class="grid g2 mt"><div class="card"><h3>What the ${M.planner ? esc(baseName) : "Random Forest"} relies on</h3><p class="sub">Feature importance (top 12; <span class="mono">bert_k</span> = CySecBERT meaning component k)</p><div id="m-fi"></div></div>
-    <div class="card"><h3>The interpretable Decision Tree</h3><p class="sub">Top four levels — readable rules an analyst can challenge.</p><pre style="max-height:360px;overflow:auto;font:15px/1.5 var(--mono);background:var(--surface2);padding:12px;border-radius:1px;margin:0">${esc(m.tree)}</pre></div></div>`;
+    <div class="card"><h3>The interpretable Decision Tree</h3><p class="sub">Top four levels — readable rules an analyst can challenge.</p><pre tabindex="0" style="max-height:360px;overflow:auto;font:15px/1.5 var(--mono);background:var(--surface2);padding:12px;border-radius:1px;margin:0">${esc(m.tree)}</pre></div></div>`;
   BarChart($("#m-pr"), { max: Math.max(...bars("pr_auc").map(b => b.value)) * 1.15, fmt: v => nf(v, 3), rows: bars("pr_auc") });
   BarChart($("#m-rc"), { max: Math.max(...bars("recall@100").map(b => b.value)) * 1.15, fmt: v => pc(v * 100, 1), rows: bars("recall@100") });
   const calibrationTest = m.metrics._meta.calibration_experiment;
@@ -182,16 +182,16 @@ PAGES.model.render = async (v, token) => {
   const sens = m.sensitivity || [];
   if (sens.length) $("#thr").insertAdjacentHTML("afterend", `<h3 class="mt">Every cost ratio, judged on the test year</h3>
     <p class="sub">The threshold is always chosen on validation data. Flagged = CVEs above the threshold in the test year; expected cost = missed exploits × ratio + false alarms.</p>
-    <div class="tw" style="max-height:none"><table><thead><tr><th class="num">Miss : false alarm</th><th class="num">Threshold</th><th class="num">Flagged (test)</th><th class="num">Expected cost</th></tr></thead>
+    <div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th class="num">Miss : false alarm</th><th class="num">Threshold</th><th class="num">Flagged (test)</th><th class="num">Expected cost</th></tr></thead>
     <tbody>${sens.map(r => `<tr${String(meta.cost_ratio_fn_fp || "").startsWith(r.fn_fp_ratio + ":") ? ' class="sel"' : ""}><td class="num">${r.fn_fp_ratio} : 1${String(meta.cost_ratio_fn_fp || "").startsWith(r.fn_fp_ratio + ":") ? ' <span class="tag acc">study setting</span>' : ""}</td><td class="num">${nf(r.threshold, 4)}</td><td class="num">${nf(r.test_flagged)}</td><td class="num">${nf(r.test_expected_cost)}</td></tr>`).join("")}</tbody></table></div>`);
   const calX = meta.calibration_experiment, stressX = meta.stress_experiment;
   if (calX || stressX) {
     const pol = calX ? Object.entries(calX.policies || {}) : [], foldKeys = stressX ? Object.keys(Object.values(stressX.folds || {})[0] || {}).filter(k => k !== "validation_mean") : [];
     v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>How the remaining settings were chosen</h3>
       <p class="sub">Each choice below was made on validation years only. Test-year columns are shown afterwards for honesty, never used to pick.</p>
-      <div class="grid g2">${calX ? `<div><h4 style="margin:0 0 6px">Calibration history (chosen on ${calX.validation_year})</h4><div class="tw" style="max-height:none"><table><thead><tr><th>Policy</th><th class="num">Validation Brier ↓</th><th class="num">Test Brier ↓</th><th class="num">Test PR-AUC ↑</th></tr></thead>
+      <div class="grid g2">${calX ? `<div><h4 style="margin:0 0 6px">Calibration history (chosen on ${calX.validation_year})</h4><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th>Policy</th><th class="num">Validation Brier ↓</th><th class="num">Test Brier ↓</th><th class="num">Test PR-AUC ↑</th></tr></thead>
         <tbody>${pol.map(([k, p]) => `<tr${k === calX.selected ? ' class="sel"' : ""}><td>${esc(k.replaceAll("_", " "))}${k === calX.selected ? ' <span class="tag acc">chosen</span>' : ""}</td><td class="num"><b>${nf(p.validation_brier, 5)}</b></td><td class="num">${nf(p.test_brier, 5)}</td><td class="num">${p.test_pr_auc != null ? nf(p.test_pr_auc, 3) : "–"}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
-      ${stressX ? `<div><h4 style="margin:0 0 6px">Missing-product stress test (${nf(stressX.fraction * 100)}% of products hidden)</h4><div class="tw" style="max-height:none"><table><thead><tr><th>Model</th>${foldKeys.map(k => `<th class="num">${esc(k.replace("_", " "))}</th>`).join("")}<th class="num">Mean</th></tr></thead>
+      ${stressX ? `<div><h4 style="margin:0 0 6px">Missing-product stress test (${nf(stressX.fraction * 100)}% of products hidden)</h4><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th>Model</th>${foldKeys.map(k => `<th class="num">${esc(k.replace("_", " "))}</th>`).join("")}<th class="num">Mean</th></tr></thead>
         <tbody>${Object.entries(stressX.folds).sort((a, b) => b[1].validation_mean - a[1].validation_mean).map(([k, f]) => `<tr${k === stressX.selected ? ' class="sel"' : ""}><td>${esc(modelNames[k] || k)}${k === stressX.selected ? ' <span class="tag acc">would pick</span>' : ""}</td>${foldKeys.map(c => `<td class="num">${nf(f[c], 3)}</td>`).join("")}<td class="num"><b>${nf(f.validation_mean, 3)}</b></td></tr>`).join("")}</tbody></table></div>
         <p class="small mut" style="margin:8px 0 0">Report only: the deployed rule is unchanged until the team adopts it. The stressed rule would also pick ${esc(modelNames[stressX.selected] || stressX.selected)} (test PR-AUC ${nf(stressX.test_pr_auc, 3)} alone, ${nf(stressX.test_stacked_pr_auc, 3)} stacked with EPSS).</p></div>` : ""}</div>
       ${meta.follow_up_evidence?.historical_features ? `<p class="callout small mt">${esc(meta.follow_up_evidence.historical_features)}</p>` : ""}</section>`);
@@ -200,39 +200,60 @@ PAGES.model.render = async (v, token) => {
   LineChart($("#m-cal"), { height: 260, xlabel: "Mean predicted probability", ylabel: "Observed rate", xfmt: v => nf(v, 2), yfmt: v => nf(v, 2), xmax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))), ymax: niceMax(Math.max(mx, ...cal.map(r => r.observed_rate))),
     series: [{ name: "Perfect calibration", color: "var(--mut)", dash: "5 4", pts: [[0, 0], [niceMax(mx), niceMax(mx)]] }, { name: pm.name || "Planner", color: SCORER.model, dots: 1, pts: cal.map(r => [r.mean_predicted, r.observed_rate]) }] });
   BarChart($("#m-fi"), { fmt: v => nf(v, 3), rows: m.importance.slice(0, 12).map(r => ({ label: r.feature.replace(/^(tf_|cwe_)/, m => m === "tf_" ? "word: " : "CWE-"), value: r.importance, color: "var(--acc)" })) });
+  let thresholdRequest, thresholdTimer, thresholdVersion=0;
+  const ratioInput=$("#ratio");
+  onPageLeave(()=>{clearTimeout(thresholdTimer);thresholdRequest?.abort();++thresholdVersion;});
   const upd = async () => {
+    if(!ratioInput.isConnected)return;
+    thresholdRequest?.abort();thresholdRequest=new AbortController();const version=++thresholdVersion;
     const ratio = Math.round(Math.pow(10, +$("#ratio").value / 40)); $("#r-val").textContent = `${ratio} : 1`;
-    const t = await api("/api/threshold", { ratio });
-    if (!$("#thr")) return;
+    let t;
+    try{t=await api("/api/threshold",{ratio},"GET",thresholdRequest.signal);}
+    catch(error){if(version===thresholdVersion&&ratioInput.isConnected&&error.name!=="AbortError")$("#thr").textContent=error.message;return;}
+    if (!ratioInput.isConnected || version!==thresholdVersion) return;
     $("#thr").innerHTML = `<div class="matrix"><div class="h"></div><div class="h">Predicted exploited</div><div class="h">Predicted safe</div>
       <div class="h">Actually exploited</div><div class="c good"><b>${t.tp}</b>caught (TP)</div><div class="c bad"><b>${t.fn}</b>missed (FN)</div>
       <div class="h">Not exploited</div><div class="c"><b>${nf(t.fp)}</b>false alarms (FP)</div><div class="c"><b>${nf(t.tn)}</b>correctly ignored</div></div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px"><div><div class="mono" style="font-size:19px;color:var(--acc)">${pc(t.recall * 100, 0)}</div><div class="small mut">recall</div></div><div><div class="mono" style="font-size:19px">${pc(t.precision * 100, 1)}</div><div class="small mut">precision</div></div><div><div class="mono" style="font-size:19px;color:var(--acc2)">${nf(t.expected_cost)}</div><div class="small mut">expected cost (vs ${nf(t.naive_cost)} flagging nothing)</div></div></div>
       <p class="small mut" style="margin:10px 0 0">Threshold p ≥ <b class="mono">${nf(t.threshold, 4)}</b>. Raise the ratio and the model flags more CVEs, trading precision for recall.</p>`;
   };
-  $("#ratio").oninput = debounce(upd, 120); upd();
+  ratioInput.oninput=()=>{++thresholdVersion;thresholdRequest?.abort();clearTimeout(thresholdTimer);thresholdTimer=setTimeout(upd,120);};upd();
 };
 
 /* ============================== 5. EXPLAIN A CVE ============================== */
-PAGES.cves.render = async v => {
-  v.innerHTML = head({ kick: "Step 5 · Explainability", title: "Why did this CVE get this score?", lede: "Pick any CVE. The page shows the probability, how it ranks, and which groups of features pushed it up or down.",
+PAGES.cves.render = async (v,token) => {
+  v.innerHTML = head({ page:"cves", kick: "Step 5 · Explainability", title: "Why did this CVE get this score?", lede: "Pick any CVE. The page shows the probability, how it ranks, and which groups of features pushed it up or down.",
     explain: { what: "Search CVEs by ID or product to see the planner score, CVSS and EPSS. TreeSHAP groups the tree model's contributions by feature family. Other planners use group occlusion.", why: "Analysts will not act on a black-box number. This also shows why a CVSS-9.8 CVE can rank below a CVSS-7 one that is network-reachable and easy to exploit.", say: "Pick a high p_exploit CVE with a modest CVSS score — that is the story." } }) +
     `<div class="grid g12"><div class="card"><div class="head"><div class="grow"><input type="text" id="c-q" aria-label="Search CVE ID or product" placeholder="Search CVE id or product…"></div></div>
-    <div class="chips" style="margin-bottom:12px" id="c-sort"><button class="chip on" data-s="p_exploit">Highest model risk</button><button class="chip" data-s="cvss">Highest CVSS</button><button class="chip" data-s="epss">Highest EPSS</button></div><div id="c-list"></div></div><div id="c-detail"></div></div>`;
-  let sort = "p_exploit", page = 0, selected = null;
-  const load = async () => {
-    const d = await api("/api/cves", { q: $("#c-q").value, sort, page, split: $("#c-q").value || REAL() ? "all" : "test" });
-    if (!$("#c-list")) return d;
-    $("#c-list").innerHTML = `<div class="tw" style="max-height:540px"><table><thead><tr><th>CVE</th><th>Product</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">p_exploit</th></tr></thead><tbody>${d.rows.map(r => `<tr tabindex="0" class="click ${r.cve_id === selected ? "sel" : ""}" data-id="${r.cve_id}"><td class="mono">${r.cve_id}</td><td>${esc(r.product)}</td><td class="num">${nf(r.cvss, 1)}</td><td class="num">${nf(r.epss, 2)}</td><td class="num"><b style="color:var(--acc)">${nf(r.p_exploit, 3)}</b></td></tr>`).join("")}</tbody></table></div>
-    <div class="pager"><span>${nf(d.total)} CVEs</span><button class="btn ghost sm" id="c-prev" ${page === 0 ? "disabled" : ""}>‹</button><span>${page + 1}</span><button class="btn ghost sm" id="c-next" ${(page + 1) * 20 >= d.total ? "disabled" : ""}>›</button></div>`;
+    <div class="chips" style="margin-bottom:12px" id="c-sort"><button class="chip on" aria-pressed="true" data-s="p_exploit">Highest model risk</button><button class="chip" aria-pressed="false" data-s="cvss">Highest CVSS</button><button class="chip" aria-pressed="false" data-s="epss">Highest EPSS</button></div><div id="c-list"></div></div><div id="c-detail"></div></div>`;
+  let sort="p_exploit",page=0,selected=null,listRequest,detailRequest,timer,listVersion=0,detailVersion=0;
+  const field=$("#c-q",v),list=$("#c-list",v),detail=$("#c-detail",v);
+  const live=()=>field.isConnected&&token===_routeToken;
+  onPageLeave(()=>{clearTimeout(timer);listRequest?.abort();detailRequest?.abort();++listVersion;++detailVersion;});
+  const load=async()=>{
+    if(!live())return;
+    listRequest?.abort();listRequest=new AbortController();const ticket=++listVersion;
+    let d;
+    try{d=await api("/api/cves",{q:field.value,sort,page,split:field.value||REAL()?"all":"test"},"GET",listRequest.signal);}
+    catch(error){if(live()&&ticket===listVersion&&error.name!=="AbortError")list.textContent=error.message;return;}
+    if(!live()||ticket!==listVersion)return;
+    $("#c-list").innerHTML = `<div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:540px"><table><thead><tr><th>CVE</th><th>Product</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">p_exploit</th></tr></thead><tbody>${d.rows.map(r => `<tr tabindex="0" class="click ${r.cve_id === selected ? "sel" : ""}" data-id="${r.cve_id}"><td class="mono">${r.cve_id}</td><td>${esc(r.product)}</td><td class="num">${nf(r.cvss, 1)}</td><td class="num">${nf(r.epss, 2)}</td><td class="num"><b style="color:var(--acc)">${nf(r.p_exploit, 3)}</b></td></tr>`).join("")}</tbody></table></div>
+    <div class="pager"><span>${nf(d.total)} CVEs</span><button class="btn ghost sm" id="c-prev" aria-label="Previous CVE page" ${page === 0 ? "disabled" : ""}>‹</button><span>${page + 1}</span><button class="btn ghost sm" id="c-next" aria-label="Next CVE page" ${(page + 1) * 20 >= d.total ? "disabled" : ""}>›</button></div>`;
     $$("#c-list tr.click").forEach(tr => tr.onclick = () => select(tr.dataset.id));
     $("#c-prev").onclick = () => { page--; load(); }; $("#c-next").onclick = () => { page++; load(); };
+    if(d.rows.length && !d.rows.some(r=>r.cve_id===selected)) select(d.rows[0].cve_id);
+    else if(!d.rows.length){selected=null;detail.textContent="No vulnerabilities match this search.";}
     return d;
   };
   const select = async id => {
     selected = id; $$("#c-list tr.click").forEach(tr => tr.classList.toggle("sel", tr.dataset.id === id));
-    const c = await api("/api/cve", { id, inventory_id: ST.meta.inventory_id }), mx = Math.max(...c.contrib.map(x => Math.abs(x.delta)), 1e-6);
-    if (!$("#c-detail") || selected !== id) return;
+    detailRequest?.abort();detailRequest=new AbortController();const ticket=++detailVersion;
+    detail.innerHTML='<div class="card" role="status">Loading CVE details…</div>';
+    let c;
+    try{c=await api("/api/cve",{id,inventory_id:ST.meta.inventory_id},"GET",detailRequest.signal);}
+    catch(error){if(live()&&ticket===detailVersion&&error.name!=="AbortError")detail.textContent=error.message;return;}
+    if(!live()||selected!==id||ticket!==detailVersion)return;
+    const mx=Math.max(...c.contrib.map(x=>Math.abs(x.delta)),1e-6);
     $("#c-detail").innerHTML = `<div class="card"><div class="head"><div class="grow"><div class="kick" style="margin-bottom:4px">${esc(c.product)} · ${esc(c.vendor)}</div><h2 class="mono" style="font-size:20px">${c.cve_id}</h2><div class="sub">Published ${c.published} · CWE-${c.cwe} · AV:${c.av} · ${c.impact}</div></div></div>
       <p style="color:var(--ink2);margin-top:0">${esc(c.description)}</p>
       ${c.operational_status && c.operational_status !== "active" ? `<p class="callout small"><span class="tag warn">${esc(c.operational_status)}</span> This CVE is marked ${esc(c.operational_status)} in the live catalogue.</p>` : ""}
@@ -251,9 +272,9 @@ PAGES.cves.render = async v => {
       $("#c-detail .card").insertAdjacentHTML("beforeend", `<h3>Final probability: EPSS stacker</h3><p class="sub">Exact Shapley contributions for the three stacker inputs. Baseline ${nf(s.baseline,5)} plus contributions equals ${nf(s.output,5)}. Stored probability ${nf(s.stored_probability ?? s.output,5)} (difference ${nf(s.stored_score_difference,5)}).</p><ul>${s.contrib.map(x=>`<li>${esc(x.group)}: ${x.delta>=0?"+":""}${nf(x.delta,5)}</li>`).join("")}</ul>`);
     }
   };
-  $("#c-q").oninput = debounce(() => { page = 0; load(); }, 250);
-  $$("#c-sort .chip").forEach(ch => ch.onclick = () => { sort = ch.dataset.s; page = 0; $$("#c-sort .chip").forEach(x => x.classList.toggle("on", x === ch)); load(); });
-  const d = await load(); if (d.rows[0]) select(d.rows[0].cve_id);
+  field.oninput=()=>{page=0;++listVersion;++detailVersion;listRequest?.abort();detailRequest?.abort();clearTimeout(timer);timer=setTimeout(load,180);};
+  $$("#c-sort .chip").forEach(ch => ch.onclick = () => { sort = ch.dataset.s; page = 0; clearTimeout(timer); $$("#c-sort .chip").forEach(x => press(x,x===ch)); load(); });
+  await load();
 };
 
 /* Data provenance, shown on the data page. */
@@ -281,5 +302,5 @@ function sourcesCard(ds) {
     ["EPSS (FIRST)", `${src.epss.snapshots} snapshots ${src.epss.first} → ${src.epss.last}; known at decision time for ${nf(src.epss.known_share * 100, 1)}% of CVEs`],
     ["NVD version ranges", `${nf(src.version_ranges.rows)} ranges covering ${nf(src.version_ranges.supported_with_ranges ?? src.version_ranges.cves)} of ${nf(src.version_ranges.supported_product_cves ?? src.version_ranges.cves)} CVEs of the supported products (version-aware uploads)`],
     ...(src.splits ? [["Time split", `train ≤ ${esc(src.splits.train_end)} · validation ≤ ${esc(src.splits.val_end)} · test after`]] : [])];
-  return `<div class="card mt"><h3>Data sources</h3><p class="sub">${esc(src.label)}. ${esc(src.censoring)}.</p><div class="tw" style="max-height:none"><table><tbody>${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</tbody></table></div></div>`;
+  return `<div class="card mt"><h3>Data sources</h3><p class="sub">${esc(src.label)}. ${esc(src.censoring)}.</p><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><tbody>${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</tbody></table></div></div>`;
 }

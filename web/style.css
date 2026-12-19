@@ -137,7 +137,7 @@ svg .axl{stroke:var(--line2)}
 #tt{font-size:14px}
 #tt .r{display:flex;gap:8px}
 .skel{height:12px;background:var(--bg2)}
-.busy{opacity:.7}
+.busy{cursor:progress}
 .stage{cursor:pointer}
 .stage.on rect{stroke:var(--acc);stroke-width:3}
 @media(max-width:1150px){

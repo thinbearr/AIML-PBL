@@ -2,11 +2,14 @@
 const expTag = e => `<span class="tag ${e === "internet" ? "bad" : e === "dmz" ? "amb" : ""}">${e}</span>`;
 /* ============================== 7. PATCH PLANNER ============================== */
 PAGES.planner.render = async v => {
-  v.innerHTML = head({ kick: "Step 8 · The live planner", title: "Give it a budget, get a justified patch list", lede: "Choose a patching budget, a strategy and the real-world limits. The planner returns the exact patches for the next maintenance window — with the reason for each one.",
+  v._plannerDispose?.();
+  document.querySelector(".print-plan")?.remove();
+  v.innerHTML = head({ page:"planner", kick: "Step 8 · The live planner", title: "Give it a budget, get a justified patch list", lede: "Choose a patching budget, a strategy and the real-world limits. The planner returns the exact patches for the next maintenance window — with the reason for each one.",
     explain: { what: "Controls on the left; on the right, the selected patches, what they cost, how much modelled risk they remove, and how every strategy compares at the same budget.", why: "This is the deliverable an IT manager needs: a ranked list for the next window and a clear view of how much risk each extra hour buys.", say: "Start at 20 %. Drag the budget and watch the bars move. Flip 'Hindsight' to reveal which strategy actually protected against later-exploited CVEs. Open a patch row to show its reasoning." } }) +
-    `<div class="grid g31"><aside><div class="card" id="pl-ctl" style="position:sticky;top:calc(var(--chrome-h,112px) + 14px)">
-      <label class="f" for="pct">Patching budget <span class="val"><span id="v-pct">${budgetPercent(ST.pct)}</span>% of total effort</span></label><input type="range" step="any" id="pct" min="5" max="40" value="${ST.pct}">
-      <label class="f">Strategy</label><div id="strat">${Object.entries(STRAT).map(([k, s]) => `<button aria-pressed="${k === ST.strategy}" class="opt ${k === ST.strategy ? "on" : ""}" data-s="${k}"><i class="dot" style="background:${s.color}"></i><span class="strategy-copy"><b>${s.name}</b><span>${s.desc}</span></span></button>`).join("")}</div>
+    `<div class="grid g31 plan-grid"><aside><div class="card" id="pl-ctl" style="position:sticky;top:calc(var(--chrome-h,112px) + 14px)">
+      <label class="f" for="pct">Patching budget <span class="val"><span id="v-pct">${budgetPercent(ST.pct)}</span>% of total effort</span></label><input type="range" step="any" id="pct" min="0" max="40" value="${ST.pct}">
+      <details class="plan-options" id="pl-strategies"><summary><span>Strategy</span><b id="pl-strategy-name">${esc(STRAT[ST.strategy].name)}</b></summary><div id="strat">${Object.entries(STRAT).map(([k, s]) => `<button aria-pressed="${k === ST.strategy}" class="opt ${k === ST.strategy ? "on" : ""}" data-s="${k}"><i class="dot" style="background:${s.color}"></i><span class="strategy-copy"><b>${s.name}</b><span>${s.desc}</span></span></button>`).join("")}</div></details>
+      <details class="plan-options" id="pl-constraints"><summary><span>Constraints and hindsight</span></summary>
       <label class="f" for="dt">Downtime window <span class="val"><span id="v-dt">${ST.dt}</span>% of total</span></label><input type="range" id="dt" min="5" max="60" value="${ST.dt}">
       <button aria-pressed="${ST.deps}" class="toggle ${ST.deps ? "on" : ""}" id="t-deps"><span>Respect dependencies<small>App patches need the host OS patch first</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.ext}" class="toggle ${ST.ext ? "on" : ""}" id="t-ext"><span>Attack-path objective<small>Applies to NSGA-II · multi-hop downstream blast radius</small></span><span class="sw"></span></button>
@@ -14,16 +17,17 @@ PAGES.planner.render = async v => {
       <button aria-pressed="${ST.haGroups}" class="toggle ${ST.haGroups ? "on" : ""}" id="t-ha"><span>HA cluster limits<small>Keep ≥50% of each service_group online</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.robustSigma > 0}" class="toggle ${ST.robustSigma > 0 ? "on" : ""}" id="t-rob"><span>Robust budget guard<small>Chance-constrained σ=0.2 effort buffer (NSGA-II)</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.obj3}" class="toggle ${ST.obj3 ? "on" : ""}" id="t-obj3"><span>3-objective NSGA-II<small>Balance risk, effort &amp; downtime simultaneously</small></span><span class="sw"></span></button>
-      <button aria-pressed="${ST.hindsight}" class="toggle ${ST.hindsight ? "on" : ""}" id="t-hind"><span>Hindsight (reveal later KEV)<small>Backtest outcomes — hidden by default</small></span><span class="sw"></span></button></div></aside>
+      <button aria-pressed="${ST.hindsight}" class="toggle ${ST.hindsight ? "on" : ""}" id="t-hind"><span>Hindsight (reveal later KEV)<small>Backtest outcomes — hidden by default</small></span><span class="sw"></span></button></details></div></aside>
     <div><div id="pl-status" class="plan-status" role="status">Calculating plan…</div><div id="pl-main" style="position:relative"></div></div></div>`;
   const planner = $("#pl-main",v);
   writePlannerQuery();
   let budgetGesture = false, printSettings = null;
   let seq = 0, filter = "", request, refreshTimer, previousComparison = null, lastPlan = null;
   const tableState = {}, status = $("#pl-status",v);
-  onPageLeave(() => {request?.abort();clearTimeout(refreshTimer);++seq;});
+  const unregister=onPageLeave(()=>v._plannerDispose?.());
+  v._plannerDispose=()=>{request?.abort();clearTimeout(refreshTimer);++seq;unregister();v._plannerDispose=null;};
   let exps = new Set(["internet", "dmz", "internal"]);
-  const rerender = () => { if (ST.plan) drawMain(); if (ST.strategies) drawCompare(); };
+  const rerender = () => { if(lastPlan) drawMain(); };
   const refresh = async () => {
     if (!planner.isConnected) return;
     clearTimeout(refreshTimer);
@@ -31,9 +35,10 @@ PAGES.planner.render = async v => {
     const controller = request = new AbortController();
     const my = ++seq, params = planParams();
     setBusy(planner, true); planner.setAttribute("aria-busy","true");
-    $("#print-plan")?.setAttribute("disabled","");
+    for(const button of $$("#print-plan,#csv,#playbook,#waves-btn",planner))button.disabled=true;
     status.textContent = `Calculating ${STRAT[params.strategy].name} at ${budgetPercent(params.pct)}%…${lastPlan ? ` Showing the completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
     const current = () => my === seq && planner.isConnected;
+    let solved=false;
     try {
       const plan = await api("/api/plan", params, "GET", controller.signal);
       if (!current()) return;
@@ -44,7 +49,7 @@ PAGES.planner.render = async v => {
       const oldIds = new Set(prior?.plan.map(r=>r.patch_id)), newIds = new Set(plan.plan.map(r=>r.patch_id));
       const added = plan.plan.filter(r=>!oldIds.has(r.patch_id)), removed = prior?.plan.filter(r=>!newIds.has(r.patch_id)) || [];
       status.textContent = prior ? `${budgetPercent(plan.pct)}% plan · ${added.length} added · ${removed.length} removed · ${plan.n_selected} selected` : `${budgetPercent(plan.pct)}% plan · ${plan.n_selected} patches selected`;
-      setBusy(planner,false); planner.setAttribute("aria-busy","false");
+      solved=true;setBusy(planner,false); planner.setAttribute("aria-busy","false");
       const st = await api("/api/strategies",params,"GET",controller.signal);
       if (!current()) return;
       ST.strategies = st;
@@ -54,7 +59,8 @@ PAGES.planner.render = async v => {
       if (pf) { const before = capturePlanMotion(pf); pf.innerHTML=planFigs(); animatePlanMotion(pf,before); }
     } catch (e) {
       if (current() && e.name !== "AbortError") {
-        status.textContent = `Could not update plan: ${e.message}${lastPlan ? `. Showing the completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
+        status.textContent = solved?`Plan updated. Strategy comparison could not be loaded: ${e.message}`:`Could not update plan: ${e.message}${lastPlan ? `. Showing the completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
+        const retry=document.createElement("button");retry.className="btn ghost sm";retry.textContent="Retry";retry.onclick=refresh;status.append(" ",retry);
         setBusy(planner,false); planner.setAttribute("aria-busy","false");
       }
     }
@@ -81,24 +87,30 @@ PAGES.planner.render = async v => {
   };
   const drawMain = () => {
     const before = capturePlanMotion(planner);
+    const priorCompare=$("#cmp-body",planner);
     const p = ST.plan;
     const to = p.tradeoffs || [];
     const tradeoffCard = to.length > 1 ? `<div class="card mt"><div class="head"><div class="grow"><h3>Risk vs downtime within this budget</h3><div class="sub">3-objective NSGA-II kept these plans because none is beaten on both risk removed and downtime. The plan above removes the most risk; the others give up some risk for less downtime.</div></div></div>
-      <div class="tw"><table><thead><tr><th class="num">Modelled risk removed</th>${ST.ext ? '<th class="num">Attack-path-aware</th>' : ""}<th class="num">Downtime</th><th class="num">Effort</th><th class="num">Patches</th><th></th></tr></thead><tbody>${to.map(t => `<tr${t.shown ? ' style="font-weight:500"' : ""}><td class="num">${pc(t.risk_removed_pct, 1)}</td>${ST.ext ? `<td class="num">${pc(t.ext_removed_pct, 1)}</td>` : ""}<td class="num">${nf(t.downtime_used, 1)} h</td><td class="num">${nf(t.cost_used)} h</td><td class="num">${nf(t.n_selected)}</td><td>${t.shown ? '<span class="tag good">shown above</span>' : ""}</td></tr>`).join("")}</tbody></table></div></div>`
+      <div class="tw" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th class="num">Modelled risk removed</th>${ST.ext ? '<th class="num">Attack-path-aware</th>' : ""}<th class="num">Downtime</th><th class="num">Effort</th><th class="num">Patches</th><th></th></tr></thead><tbody>${to.map(t => `<tr${t.shown ? ' style="font-weight:500"' : ""}><td class="num">${pc(t.risk_removed_pct, 1)}</td>${ST.ext ? `<td class="num">${pc(t.ext_removed_pct, 1)}</td>` : ""}<td class="num">${nf(t.downtime_used, 1)} h</td><td class="num">${nf(t.cost_used)} h</td><td class="num">${nf(t.n_selected)}</td><td>${t.shown ? '<span class="tag good">shown above</span>' : ""}</td></tr>`).join("")}</tbody></table></div></div>`
       : p.obj3 && p.strategy !== "ml_nsga2" ? `<p class="small mut mt">3-objective mode applies to ML + NSGA-II; ${esc(STRAT[p.strategy].name)} ignores it.</p>` : "";
     $("#pl-main").innerHTML = `<div id="pl-figs">${planFigs()}</div>
     ${tradeoffCard}
     <div class="card mt" id="cmpcard"><div class="head"><div class="grow"><h3>How every strategy does at this budget</h3><div class="sub">Same inventory, same ${budgetPercent(p.pct)}% budget. Computing the full set (NSGA-II included) takes a moment the first time.</div></div></div><div id="cmp-body"><div class="skel" style="width:70%"></div></div></div>
-    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="waves-btn">Generate 3-wave schedule</button><button class="btn ghost sm" id="playbook" ${p.plan.length ? "" : "disabled"}>Remediation JSON</button><button class="btn ghost sm" id="print-plan" ${p.plan.length ? "" : "disabled"}>Print plan</button><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div></div>
+    <div class="card mt"><div class="head"><div class="grow"><h3>Recommended patches</h3><div class="sub">Sorted by benefit. Click a row for the reasoning behind it.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" id="waves-btn">Generate 3-wave schedule</button><button class="btn ghost sm" id="playbook" ${p.plan.length ? "" : "disabled"}>Remediation JSON</button><button class="btn ghost sm" id="print-plan">Print plan</button><button class="btn ghost sm" id="csv" ${p.plan.length ? "" : "disabled"}>Download CSV</button></div></div>
     <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px"><div style="flex:1;min-width:200px"><input type="text" id="pl-q" aria-label="Filter by host or product" placeholder="Filter by host or product…" value="${esc(filter)}"></div><div class="chips" id="pl-ex">${["internet", "dmz", "internal"].map(e => `<button aria-pressed="${exps.has(e)}" class="chip ${exps.has(e) ? "on" : ""}" data-e="${e}">${e}</button>`).join("")}</div></div><div id="pl-table"></div><div id="waves-out" class="mt"></div></div>`;
+    if(priorCompare && previousComparison && !ST.strategies){
+      $("#cmp-body",planner).replaceWith(priorCompare);
+      priorCompare.querySelector(".previous-comparison")?.remove();
+      priorCompare.insertAdjacentHTML("afterbegin",'<p class="small mut previous-comparison">Previous completed comparison. Updating for the new budget…</p>');
+    }
     drawTable();
     animatePlanMotion(planner,before);
     if (printSettings) renderPrintPlan(p,printSettings);
     $("#print-plan").onclick = () => window.print();
     $("#pl-q").oninput = debounce(e => { filter = $("#pl-q").value.toLowerCase(); drawTable(); }, 150);
     $$("#pl-ex .chip").forEach(c => c.onclick = () => { exps.has(c.dataset.e) ? exps.delete(c.dataset.e) : exps.add(c.dataset.e); press(c, !c.classList.contains("on")); drawTable(); });
-    $("#csv").onclick = () => { if (!p.plan.length) return; const cols = Object.keys(p.plan[0]); const csv = [cols.join(",")].concat(p.plan.map(r => cols.map(k => JSON.stringify(r[k])).join(","))).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "patch_plan.csv"; a.click(); };
-    $("#playbook").onclick = () => { if (!p.plan.length) return; const pbDoc = { generated_at: new Date().toISOString(), strategy: p.strategy, budget_pct: p.pct, topology_source: p.topology_source, actions: p.plan.map(r => ({ host: r.host, product: r.product, top_cve: r.top_cve, p_exploit: r.top_p, requires_patch_id: r.requires >= 0 ? r.requires : null, action: r.product.includes("windows") ? `Apply the Windows security update that fixes ${r.top_cve} on ${r.host}` : `Upgrade ${r.product} on ${r.host} to a release that fixes ${r.top_cve}` })) }; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(pbDoc, null, 2)], { type: "application/json" })); a.download = "remediation_playbook.json"; a.click(); };
+    $("#csv").onclick = () => { if (!p.plan.length) return; const cols = Object.keys(p.plan[0]); const csv = [cols.join(",")].concat(p.plan.map(r => cols.map(k => JSON.stringify(r[k])).join(","))).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "patch_plan.csv"; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); };
+    $("#playbook").onclick = () => { if (!p.plan.length) return; const pbDoc = { generated_at: new Date().toISOString(), strategy: p.strategy, budget_pct: p.pct, topology_source: p.topology_source, actions: p.plan.map(r => ({ host: r.host, product: r.product, top_cve: r.top_cve, p_exploit: r.top_p, requires_patch_id: r.requires >= 0 ? r.requires : null, action: r.product.includes("windows") ? `Apply the Windows security update that fixes ${r.top_cve} on ${r.host}` : `Upgrade ${r.product} on ${r.host} to a release that fixes ${r.top_cve}` })) }; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(pbDoc, null, 2)], { type: "application/json" })); a.download = "remediation_playbook.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); };
     $("#waves-btn").onclick = async () => {
       const box = $("#waves-out"), btn = $("#waves-btn");
       btn.disabled = true; btn.textContent = "Scheduling waves…";
@@ -123,17 +135,17 @@ PAGES.planner.render = async v => {
       { k: "benefit", label: "Benefit", num: 1, fmt: v => `<b>${nf(v, 2)}</b>` }, { k: "cost", label: "Cost h", num: 1, fmt: (v, r) => `${nf(v, 1)}${r.effort_source && r.effort_source !== "estimate" ? ` <span class="tag good" title="effort from the uploaded inventory">${esc(r.effort_source)}</span>` : ""}` }, { k: "ratio", label: "Benefit/cost", num: 1, fmt: v => nf(v, 2) },
       { k: "top_p", label: "Riskiest CVE", fmt: (v, r) => `<span class="mono small cve">${r.top_cve}</span><br><span class="mut small">p = ${nf(v, 2)}</span>` },
       { k: "exploited", label: "Hindsight", num: 1, fmt: (v,r) => ST.hindsight ? (r.unobservable ? `${v} later KEV · ${r.unobservable} not yet observable` : v ? `<span class="tag bad">${v} later KEV</span>` : '<span class="mut">–</span>') : '<span class="mut">·</span>' }],
-      { sortKey: "benefit", pageSize: 10, key:"patch_id", state:tableState, onRow: openPatch, empty: "No patches match the filter." });
+      { sortKey: "benefit", pageSize: 10, key:"patch_id", state:tableState, onRow: openPatch, empty: ST.plan.plan.length ? "No patches match the filter." : "No patches selected at this budget." });
   };
   const drawCompare = previous => {
     const c = $("#cmp-body"); if (!c) return; const st = ST.strategies;
-    const rows = (k, f) => st.map(s => ({ label: STRAT[s.strategy].name, value: s[k], color: STRAT[s.strategy].color, hi: s.strategy === ST.strategy }));
+    const rows = k => st.map(s => ({ label: STRAT[s.strategy].name, value: s[k], color: STRAT[s.strategy].color, hi: s.strategy === ST.strategy }));
     const by = k => st.find(s => s.strategy === k), cov = k => by(k) && by(k).exposure_coverage_pct;
     const verdict = ST.hindsight && cov("ml_ilp") != null && cov("cvss_sorted") != null ? (() => {
       const m = cov("ml_ilp"), cv = cov("cvss_sorted"), ep = cov("epss_ilp"), pt = x => nf(x, 1);
       const vs = (name, o) => o == null ? "" : `<tr><td>${name}</td><td class="num">${pt(o)}%</td><td class="num"><b>${m - o >= 0 ? "+" : "−"}${pt(Math.abs(m - o))} points</b></td></tr>`;
       return `<div class="callout" style="margin-bottom:18px"><b>Does our model help on this inventory?</b> With the same patch hours, ML + ILP fixes <mark>${pt(m)}%</mark> of the exposures to CVEs that were really exploited later, against ${pt(cv)}% for CVSS-sorted${ep == null ? "" : ` and ${pt(ep)}% for EPSS + ILP`}.
-      <table class="tbl" style="margin-top:8px"><thead><tr><th>Compared with</th><th class="num">Later-exploited exposures fixed</th><th class="num">Our model's advantage</th></tr></thead><tbody>${vs("CVSS-sorted (today's practice)", cv)}${vs("EPSS + ILP (no model)", ep)}${vs("EPSS-sorted", cov("epss_sorted"))}${vs("Random", cov("random"))}</tbody></table></div>`;
+      <table tabindex="0" class="tbl" style="margin-top:8px"><thead><tr><th>Compared with</th><th class="num">Later-exploited exposures fixed</th><th class="num">Our model's advantage</th></tr></thead><tbody>${vs("CVSS-sorted (today's practice)", cv)}${vs("EPSS + ILP (no model)", ep)}${vs("EPSS-sorted", cov("epss_sorted"))}${vs("Random", cov("random"))}</tbody></table></div>`;
     })() : "";
     c.innerHTML = verdict + `<div class="grid ${ST.hindsight || ST.ext ? "g2" : ""}" style="gap:26px"><div><h3 style="font-size:18px">Modelled risk removed</h3><div id="cb1"></div></div>
       ${ST.hindsight ? `<div><h3 style="font-size:18px">Exposures to later-exploited CVEs patched <span class="tag amb">hindsight</span></h3><div id="cb2"></div></div>` : ""}${ST.ext ? `<div><h3 style="font-size:18px">Attack-path-aware risk removed</h3><div id="cb3"></div></div>` : ""}</div>
@@ -165,7 +177,7 @@ PAGES.planner.render = async v => {
         fig({ kind: "cost", label: "Cost", value: nf(p.cost, 1), unit: "h", sub: `downtime ${nf(p.downtime, 1)} h`, note: "" }),
         fig({ kind: "ref", label: "Software type", value: esc(p.ptype || "–"), sub: `exposure ${esc(p.exposure)} · criticality ${p.criticality}`, note: "" })], "tight")}</div>
       <div class="formula" style="font-size:15px">benefit = <em>${p.criticality}</em> × <em>${ST.meta.weights[p.exposure]}</em> × (1 − Π(1 − p_exploit × impact))<br>= <b>${nf(d.formula.benefit ?? d.formula.sum_risk, 2)}</b>: the chance at least one of ${d.n_total_cves} CVEs is exploited (mean p ${nf(d.formula.p_mean, 3)})<br>cost = ${nf(p.cost, 1)} h = effort${d.formula.base_hours != null ? ` ${nf(d.formula.base_hours, 1)} h` : ""} + downtime penalty${d.formula.downtime_penalty != null ? ` ${nf(d.formula.downtime_penalty, 1)}` : ""} × downtime ${nf(p.downtime ?? 0, 1)} h × criticality ${p.criticality}${d.formula.aggregation ? `<br><span class="mut">rule: ${esc(d.formula.aggregation)}</span>` : ""}</div>
-      <h3 class="mt">Highest-risk CVEs removed</h3><div class="tw" style="max-height:340px"><table><thead><tr><th>CVE</th><th class="num">p</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">risk</th>${ST.hindsight ? "<th>KEV later</th>" : ""}</tr></thead><tbody>${d.cves.map(c => `<tr><td class="mono small">${c.cve_id}</td><td class="num"><b>${nf(c.p_exploit, 2)}</b></td><td class="num">${nf(c.cvss, 1)}</td><td class="num">${nf(c.epss, 2)}</td><td class="num">${nf(c.risk, 2)}</td>${ST.hindsight ? `<td>${c.kev_later == null ? "Not yet observable" : c.kev_later ? '<span class="tag bad">yes</span>' : '<span class="mut">–</span>'}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+      <h3 class="mt">Highest-risk CVEs removed</h3><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:340px"><table><thead><tr><th>CVE</th><th class="num">p</th><th class="num">CVSS</th><th class="num">EPSS</th><th class="num">risk</th>${ST.hindsight ? "<th>KEV later</th>" : ""}</tr></thead><tbody>${d.cves.map(c => `<tr><td class="mono small">${c.cve_id}</td><td class="num"><b>${nf(c.p_exploit, 2)}</b></td><td class="num">${nf(c.cvss, 1)}</td><td class="num">${nf(c.epss, 2)}</td><td class="num">${nf(c.risk, 2)}</td>${ST.hindsight ? `<td>${c.kev_later == null ? "Not yet observable" : c.kev_later ? '<span class="tag bad">yes</span>' : '<span class="mut">–</span>'}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
     drawerBody.querySelector("[data-follow-patch]").onclick = () => {
       rememberSelection(r.host,r.patch_id,$("#drawer-title"));
     };
@@ -175,7 +187,7 @@ PAGES.planner.render = async v => {
     request?.abort(); clearTimeout(refreshTimer);
     setBusy(planner,true); planner.setAttribute("aria-busy","true");
     status.textContent = `Calculating ${budgetPercent(ST.pct)}% plan…${lastPlan ? ` Showing completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
-    $("#print-plan")?.setAttribute("disabled","");
+    for(const button of $$("#print-plan,#csv,#playbook,#waves-btn",planner))button.disabled=true;
     document.querySelector(".print-plan")?.remove();
     writePlannerQuery(!deferred || !budgetGesture);
     if (deferred) { budgetGesture = true; refreshTimer = setTimeout(refresh,180); }
@@ -190,7 +202,7 @@ PAGES.planner.render = async v => {
     };
     input.onchange = () => { budgetGesture = false; };
   }
-  $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); changed(); });
+  $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); $("#pl-strategy-name").textContent=STRAT[ST.strategy].name; $("#pl-strategies").open=false; $("#pl-strategies summary").focus({preventScroll:true}); changed(); });
   for (const [id,prop] of [["deps","deps"],["ext","ext"],["batch","batchDt"],["ha","haGroups"],["rob","robustSigma"],["obj3","obj3"]]) {
     $("#t-"+id).onclick = e => {
       ST[prop] = prop === "robustSigma" ? (ST[prop] ? 0 : .2) : !ST[prop];
@@ -207,9 +219,9 @@ PAGES.planner.render = async v => {
 
 /* ============================== 8. OPTIMIZER LAB ============================== */
 PAGES.pareto.render = async v => {
-  v.innerHTML = head({ kick: "Step 9 · Optimizer lab", title: "Why a genetic algorithm when ILP is exact?", lede: "For the basic budgeted problem ILP is optimal — we say so openly. NSGA-II earns its place by returning the whole cost-vs-risk trade-off in a single run, and by handling objectives ILP cannot express.",
+  v.innerHTML = head({ page:"pareto", kick: "Step 9 · Optimizer lab", title: "Why a genetic algorithm when ILP is exact?", lede: "For the basic budgeted problem ILP is optimal — we say so openly. NSGA-II earns its place by returning the whole cost-vs-risk trade-off in a single run, and by handling objectives ILP cannot express.",
     explain: { what: "NSGA-II evolving a population of patch sets. Each generation the Pareto front — the best achievable risk reduction for every cost — moves up and fills out. The dashed line is the exact ILP optimum at your chosen budget.", why: "Managers ask 'what do I get for 10 more hours?'. The front answers that for every budget at once. And once risk depends on attack paths, ILP cannot follow but the GA can.", say: "Press Run and narrate the front climbing. Compare the final marker with the ILP line (gap ≈ 1–3 %). Then switch on the attack-path objective: ILP's line is no longer the optimum." } }) +
-    `<div class="grid g31"><aside><div class="card"><label class="f" for="o-pct">Budget to read off <span class="val"><span id="o-pct-v">${budgetPercent(ST.pct)}</span>%</span></label><input type="range" step="any" id="o-pct" min="5" max="40" value="${ST.pct}">
+    `<div class="grid g31"><aside><div class="card"><label class="f" for="o-pct">Budget to read off <span class="val"><span id="o-pct-v">${budgetPercent(ST.pct)}</span>%</span></label><input type="range" step="any" id="o-pct" min="0" max="40" value="${ST.pct}">
     <label class="f" for="o-pop">Population <span class="val" id="o-pop-v">60</span></label><input type="range" id="o-pop" min="20" max="120" step="10" value="60">
     <label class="f" for="o-gen">Generations <span class="val" id="o-gen-v">60</span></label><input type="range" id="o-gen" min="20" max="150" step="10" value="60">
     <button aria-pressed="false" class="toggle" id="o-ext"><span>Attack-path objective<small>Non-linear — ILP cannot solve this exactly</small></span><span class="sw"></span></button>
@@ -224,12 +236,15 @@ PAGES.pareto.render = async v => {
   $("#o-ext").onclick = e => { ext = !ext; press(e.currentTarget, ext); };
 
   LineChart($("#o-chart"), { height: 340, xlabel: "Effort (% of total patch cost)", ylabel: "Modelled risk removed", xmax: 40, ymax: ST.meta.total_risk, series: [{ name: "front", color: "var(--acc)", pts: [[0, 0]] }], legend: false });
-  let replay = null;   // generation player for the latest run: play/pause plus a scrubber over the saved snapshots
+  let replay = null;
+  let paretoRequest;
+  onPageLeave(()=>{clearTimeout(replay?.timer);paretoRequest?.abort();});   // generation player for the latest run: play/pause plus a scrubber over the saved snapshots
   $("#o-run").onclick = async () => {
     const pct = +$("#o-pct").value, btn = $("#o-run"); btn.disabled = true; btn.textContent = "Evolving…"; $("#o-status").textContent = "Running NSGA-II on the server…";
     clearTimeout(replay?.timer); replay = null;
     try {
-      const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id });
+      paretoRequest=new AbortController();
+      const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id },"GET",paretoRequest.signal);
       if (!btn.isConnected) return;
       const n = d.snapshots.length, total = d.total, player = $("#o-player"), scrub = $("#o-scrub"), playBtn = $("#o-play");
       const run = replay = { timer: 0, playing: false, finished: false };
@@ -246,7 +261,7 @@ PAGES.pareto.render = async v => {
       const step = () => { if (!btn.isConnected || replay !== run || !run.playing) return; draw(i); if (i < n - 1) { i++; run.timer = setTimeout(step, 70); } else setPlaying(false); };
       scrub.max = n - 1; player.hidden = false;
       scrub.oninput = () => { setPlaying(false); i = +scrub.value; draw(i); };
-      playBtn.onclick = () => { if (run.playing) { setPlaying(false); return; } if (i >= n - 1) i = 0; setPlaying(true); step(); };
+      playBtn.onclick = () => { if(Motion.reduced()){i=n-1;draw(i);setPlaying(false);return;} if (run.playing) { setPlaying(false); return; } if (i >= n - 1) i = 0; setPlaying(true); step(); };
       const gap = d.gap_pct === null ? "N/A" : nf(Math.abs(d.gap_pct), 2) + "%";
       const finish = () => { $("#o-kpis").innerHTML = figs([
           fig({ kind: "plan", label: `NSGA-II risk removed at ${budgetPercent(pct)}%`, value: nf(d.selected, 1), better: "up", vs: d.ilp ? [{ v: d.ilp, label: ext ? "ILP's linear plan" : "ILP optimum", d: 1 }] : [],
@@ -256,8 +271,8 @@ PAGES.pareto.render = async v => {
           fig({ kind: "cost", label: "Runtime", value: nf(d.runtime_s, 1), unit: "s", sub: `population ${d.pop} × ${d.gens} generations` })]);
         $("#o-status").textContent = (ext ? "Attack-path objective: ILP's linear plan is no longer optimal — the GA can exceed it." : "Done.") + " Drag the generation slider to replay the search."; btn.disabled = false; btn.innerHTML = `${ic("play", 13)} Run again`;
         window.FX?.stamp($("#o-chart").closest(".card"), d.gap_pct < 0 ? "Beats ILP" : `Gap ${gap}`, d.gap_pct < 0 ? "good" : "ink"); };
-      setPlaying(true); step();
-    } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II"; }
+      if (Motion.reduced()) {draw(n-1);setPlaying(false);} else {setPlaying(true);step();}
+    } catch (e) { if(btn.isConnected && e.name!=="AbortError"){toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II";} }
   };
 };
 
@@ -275,7 +290,7 @@ PAGES.evidence.render = async (v, token) => {
   const finding = (s, b) => `<b>${STRAT[s].name}</b> ${metric === "exposure" ? "patches" : "covers"} <mark>${pc(atM(s, b).coverage_mean, 1)}</mark> of ${metric === "exposure" ? "exposures to later-exploited CVEs" : "later-exploited host–CVE instances"} at a ${b * 100}% budget.`;
   const planner = M.planner || M.random_forest, plannerName = M.planner ? `The planner's model (${M.planner.name})` : "Random Forest";
   if (token !== _routeToken) return;
-  v.innerHTML = head({ kick: "Backtest results", title: "Which strategy covers the most later-exploited CVEs?", lede: "At each patch budget, the same strategies are tested against later KEV labels across independently simulated inventories. Whiskers show variation between networks." }) +
+  v.innerHTML = head({ page:"evidence", kick: "Backtest results", title: "Which strategy covers the most later-exploited CVEs?", lede: "At each patch budget, the same strategies are tested against later KEV labels across independently simulated inventories. Whiskers show variation between networks." }) +
     `<div class="figband" id="e-figs"></div><div class="card"><div class="head"><div class="grow"><h3>Coverage of later-exploited CVEs</h3><div class="sub">Mean ± std over ${n} inventories · ${REAL() ? "real 2024 CVEs and CISA KEV labels on simulated networks" : "synthetic study"}</div></div>${hasExposure ? `<div class="seg" id="e-m"><button aria-pressed="true" class="on" data-m="exposure" title="Each host/product fix counts once">Per fix</button><button aria-pressed="false" data-m="coverage" title="Each later-exploited CVE on each host counts once">Per CVE instance</button></div>` : ""}<div class="seg" id="e-b">${budgets.map((b, i) => `<button aria-pressed="${b === 0.2}" class="${b === 0.2 ? "on" : ""}" data-b="${b}">${b * 100}% budget</button>`).join("")}</div></div>
     <p id="e-finding" class="finding"></p><div class="grid g2" style="gap:30px"><div><h3 style="font-size:18px" id="e-cov-h">% covered</h3><div id="e-cov"></div></div><div><h3 style="font-size:18px">Residual modelled risk (lower is better)</h3><div id="e-res"></div></div></div>
     <div class="grid g2 mt" style="gap:30px"><div><h3 style="font-size:18px">Optimality gap vs ILP (% of risk removed)</h3><div id="e-gap"></div></div><div><h3 style="font-size:18px">Runtime per solve (seconds)</h3><div id="e-rt"></div></div></div></div>
@@ -371,7 +386,7 @@ PAGES.extend.render = async (v, token) => {
   const w = await api("/api/whatif"), ex = w.extended, rb = w.robust, g = w.gamma;
   const E = s => ex.find(r => r.strategy === s);
   if (token !== _routeToken) return;
-  v.innerHTML = head({ kick: "Step 11 · Extensions", title: "Beyond the linear problem: attack paths and noisy costs", lede: "Two extensions from the synopsis: attack-path risk (patching a gateway also protects the hosts behind it) and robustness to errors in the cost estimates.",
+  v.innerHTML = head({ page:"extend", kick: "Step 11 · Extensions", title: "Beyond the linear problem: attack paths and noisy costs", lede: "Two extensions from the synopsis: attack-path risk (patching a gateway also protects the hosts behind it) and robustness to errors in the cost estimates.",
     explain: { what: "Left: a non-linear objective where gateway patches reduce downstream risk. Right: what happens when the planner's cost estimates are wrong by 10–40 %.", why: "Real networks are not a sum of independent hosts, and real cost estimates are noisy. Showing both turns the GA from a curiosity into a justified choice.", say: "Draw the three-tier chain on the left, then show the bars: when risk depends on combinations of patches the linear ILP plan is no longer optimal, and NSGA-II edges past it (by a modest margin — say so)." } }) +
     `<div class="grid g2"><div class="card"><h3>Attack-path risk</h3><p class="sub">An attacker reaches internal hosts through the internet-facing and DMZ hosts in front of them.</p>
     <svg viewBox="0 0 520 130" width="100%"><g font-family="var(--sans)"><a class="tier-link" href="#/network?tier=internet" aria-label="Inspect internet hosts"><rect x="10" y="40" width="130" height="50" rx="10" fill="var(--surface2)" stroke="var(--bad)"/><text x="75" y="62" text-anchor="middle" style="fill:var(--ink);font-weight:500">Internet host</text><text x="75" y="80" text-anchor="middle">gateway</text></a>
@@ -400,23 +415,23 @@ PAGES.extend.render = async (v, token) => {
     const ci = (v, h) => v == null ? "–" : `${v > 0 ? "+" : ""}${nf(v, 2)} ±${nf(h, 2)}`;
     v.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>Hand-picked planner constants</h3>
       <p class="sub">One constant changed at a time on the same 20 inventories at a 20% hour budget; the first value of each is the default. HA groups and compensating controls are assigned at random (no inventory data has them). ML − EPSS gap: ML + ILP minus EPSS + ILP later-exploited exposure coverage, in points (paired mean, 95% interval); "EPSS ahead" counts inventories where EPSS + ILP covered more. NSGA-II − ILP: attack-path risk removed, in points. Overlap: share of the plan kept from the default value. Per-strategy results are in the second table.</p>
-      <div class="tw"><table><thead><tr><th>Constant</th><th class="num">Value</th><th class="num">ML − EPSS gap</th><th class="num">EPSS ahead</th><th class="num">NSGA-II − ILP</th><th class="num">Overlap</th></tr></thead><tbody>${C.map((r, i) => `<tr${r.default ? ' style="font-weight:500"' : ""}><td style="white-space:nowrap">${i && C[i - 1].parameter === r.parameter ? "" : esc(label[r.parameter] || r.parameter)}</td><td class="num">${nf(r.value, 2)}</td><td class="num">${ci(r.gap_points, r.gap_points_ci95)}</td><td class="num">${r.gap_points_negative == null ? "–" : `${r.gap_points_negative} of ${r.inventories}`}</td><td class="num">${ci(r.ext_advantage, r.ext_advantage_ci95)}</td><td class="num">${pc(100 * r.overlap, 0)}</td></tr>`).join("")}</tbody></table></div>
+      <div class="tw" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th>Constant</th><th class="num">Value</th><th class="num">ML − EPSS gap</th><th class="num">EPSS ahead</th><th class="num">NSGA-II − ILP</th><th class="num">Overlap</th></tr></thead><tbody>${C.map((r, i) => `<tr${r.default ? ' style="font-weight:500"' : ""}><td style="white-space:nowrap">${i && C[i - 1].parameter === r.parameter ? "" : esc(label[r.parameter] || r.parameter)}</td><td class="num">${nf(r.value, 2)}</td><td class="num">${ci(r.gap_points, r.gap_points_ci95)}</td><td class="num">${r.gap_points_negative == null ? "–" : `${r.gap_points_negative} of ${r.inventories}`}</td><td class="num">${ci(r.ext_advantage, r.ext_advantage_ci95)}</td><td class="num">${pc(100 * r.overlap, 0)}</td></tr>`).join("")}</tbody></table></div>
       <p class="small mut mt">At the default 25% downtime limit the hour budget binds first, so the batching share changes no plan. With a 10% limit EPSS + ILP leads whatever the share, slightly even without batching (share 1.0).</p>
       <h4 class="mt">Per-strategy results for each value</h4>
-      <div class="tw"><table><thead><tr><th>Constant</th><th class="num">Value</th><th class="num">ML + ILP covered</th><th class="num">EPSS + ILP covered</th><th class="num">NSGA-II covered</th><th class="num">Modelled risk removed</th><th class="num">Attack-path: ILP</th><th class="num">Attack-path: NSGA-II</th><th class="num">NSGA-II behind ILP</th></tr></thead><tbody>${C.map((r, i) => `<tr${r.default ? ' style="font-weight:500"' : ""}><td style="white-space:nowrap">${i && C[i - 1].parameter === r.parameter ? "" : esc(label[r.parameter] || r.parameter)}</td><td class="num">${nf(r.value, 2)}</td><td class="num">${r.ml_cov == null ? "–" : pc(r.ml_cov, 1)}</td><td class="num">${r.epss_cov == null ? "–" : pc(r.epss_cov, 1)}</td><td class="num">${r.nsga_cov == null ? "–" : pc(r.nsga_cov, 1)}</td><td class="num">${r.risk_pct == null ? "–" : pc(r.risk_pct, 1)}</td><td class="num">${r.ext_ilp_pct == null ? "–" : pc(r.ext_ilp_pct, 1)}</td><td class="num">${r.ext_nsga_pct == null ? "–" : pc(r.ext_nsga_pct, 1)}</td><td class="num">${r.ext_advantage_negative == null ? "–" : `${r.ext_advantage_negative} of ${r.inventories}`}</td></tr>`).join("")}</tbody></table></div></section>`);
+      <div class="tw" tabindex="0" role="region" aria-label="Scrollable data table"><table><thead><tr><th>Constant</th><th class="num">Value</th><th class="num">ML + ILP covered</th><th class="num">EPSS + ILP covered</th><th class="num">NSGA-II covered</th><th class="num">Modelled risk removed</th><th class="num">Attack-path: ILP</th><th class="num">Attack-path: NSGA-II</th><th class="num">NSGA-II behind ILP</th></tr></thead><tbody>${C.map((r, i) => `<tr${r.default ? ' style="font-weight:500"' : ""}><td style="white-space:nowrap">${i && C[i - 1].parameter === r.parameter ? "" : esc(label[r.parameter] || r.parameter)}</td><td class="num">${nf(r.value, 2)}</td><td class="num">${r.ml_cov == null ? "–" : pc(r.ml_cov, 1)}</td><td class="num">${r.epss_cov == null ? "–" : pc(r.epss_cov, 1)}</td><td class="num">${r.nsga_cov == null ? "–" : pc(r.nsga_cov, 1)}</td><td class="num">${r.risk_pct == null ? "–" : pc(r.risk_pct, 1)}</td><td class="num">${r.ext_ilp_pct == null ? "–" : pc(r.ext_ilp_pct, 1)}</td><td class="num">${r.ext_nsga_pct == null ? "–" : pc(r.ext_nsga_pct, 1)}</td><td class="num">${r.ext_advantage_negative == null ? "–" : `${r.ext_advantage_negative} of ${r.inventories}`}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
   BarChart($("#x-ext"), { max: 100, fmt: v => pc(v, 1), rows: [["ml_greedy", "ML + Greedy (linear)"], ["ml_ilp", "ML + ILP (linear)"], ["ml_nsga2_ext", "NSGA-II (attack-path)"]].map(([k, l]) => ({ label: l, value: E(k).ext_pct_mean, err: E(k).ext_pct_std, color: k === "ml_nsga2_ext" ? STRAT.ml_nsga2.color : STRAT[k].color, hi: k === "ml_nsga2_ext" })) });
   const ser = (k, s, c) => ({ dash:s==="Greedy"?"6 4":"", name: s, color: c, dots: 1, pts: rb.filter(r => r.strategy === (s === "Greedy" ? "ml_greedy" : "ml_ilp")).map(r => [r.sigma * 100, r[k]]) });
   LineChart($("#x-rb"), { series: [ser("coverage", "Greedy", STRAT.ml_greedy.color), ser("coverage", "ILP", STRAT.ml_ilp.color)], xlabel: "Cost-estimate noise σ (%)", ylabel: "% later-KEV covered", xmax: 40, xfmt: v => nf(v, 0), yfmt: v => nf(v, 1), ymin: 0 });
   LineChart($("#x-ov"), { series: [ser("overshoot", "Greedy", STRAT.ml_greedy.color), ser("overshoot", "ILP", STRAT.ml_ilp.color)], xlabel: "Cost-estimate noise σ (%)", ylabel: "Budget overshoot (%)", xmax: 40, xfmt: v => nf(v, 0), yfmt: v => nf(v, 1) });
   const sigmas = [...new Set(rb.map(r => r.sigma))].sort((a, b) => a - b), bref = (s, k) => rb.find(r => r.sigma === s && r.strategy === k)?.benefit_vs_ref;
-  if (sigmas.some(s => bref(s, "ml_ilp") != null)) $("#x-bref").innerHTML = `<h4 class="mt">Modelled benefit kept, against the plan made with true costs</h4><div class="tw" style="max-height:none"><table><thead><tr><th class="num">Noise σ</th><th class="num">ML + Greedy</th><th class="num">ML + ILP</th></tr></thead><tbody>${sigmas.map(s => `<tr><td class="num">${nf(s * 100, 0)}%</td><td class="num">${bref(s, "ml_greedy") == null ? "–" : pc(bref(s, "ml_greedy"), 1)}</td><td class="num">${bref(s, "ml_ilp") == null ? "–" : pc(bref(s, "ml_ilp"), 1)}</td></tr>`).join("")}</tbody></table></div>`;
+  if (sigmas.some(s => bref(s, "ml_ilp") != null)) $("#x-bref").innerHTML = `<h4 class="mt">Modelled benefit kept, against the plan made with true costs</h4><div class="tw" tabindex="0" role="region" aria-label="Scrollable data table" style="max-height:none"><table><thead><tr><th class="num">Noise σ</th><th class="num">ML + Greedy</th><th class="num">ML + ILP</th></tr></thead><tbody>${sigmas.map(s => `<tr><td class="num">${nf(s * 100, 0)}%</td><td class="num">${bref(s, "ml_greedy") == null ? "–" : pc(bref(s, "ml_greedy"), 1)}</td><td class="num">${bref(s, "ml_ilp") == null ? "–" : pc(bref(s, "ml_ilp"), 1)}</td></tr>`).join("")}</tbody></table></div>`;
 };
 
 /* ============================== 11. LIMITS & ROADMAP ============================== */
 PAGES.roadmap.render = v => {
   const ph = (n, name, items) => `<details class="phase" open><summary><b style="font-size:18px">${n}</b><span class="small mut">${name}</span></summary><ul>${items.map(([d, t]) => `<li class="${d}">${t}</li>`).join("")}</ul></details>`;
-  v.innerHTML = head({ kick: "Step 12 · Limits & roadmap", title: "Methods & limitations", lede: REAL() ? "The model, simulator and optimizers are evaluated on <mark>real</mark> NVD, CISA KEV and EPSS records.<sup>1</sup> Hosts, patch costs and network topology are still simulated.<sup>2</sup>" : "This view serves the <mark>synthetic</mark> study.<sup>1</sup> The real NVD, CISA KEV and EPSS evaluation is served with python server.py --dataset real.<sup>2</sup>",
+  v.innerHTML = head({ page:"roadmap", kick: "Step 12 · Limits & roadmap", title: "Methods & limitations", lede: REAL() ? "The model, simulator and optimizers are evaluated on <mark>real</mark> NVD, CISA KEV and EPSS records.<sup>1</sup> Hosts, patch costs and network topology are still simulated.<sup>2</sup>" : "This view serves the <mark>synthetic</mark> study.<sup>1</sup> The real NVD, CISA KEV and EPSS evaluation is served with python server.py --dataset real.<sup>2</sup>",
     explain: { what: "A three-phase view of the build, an explicit list of what is simulated, and what we do not claim.", why: "Examiners reward clear scoping and an honest account of limitations far more than inflated claims.", say: "Close with the 'what we do not claim' card, then the Phase 3 list as the plan for the remaining weeks." } }) +
     `<div class="grid g21"><div class="card"><h3>Three phases</h3>
     ${ph("Phase 1", "Foundations", [["done", "Data schema, labels, time-based split, censoring"], ["done", "Baseline models + calibrated Random Forest"], ["done", "Simulator, risk and cost formulas"], ["done", "Greedy, ILP and NSGA-II with constraints"]])}

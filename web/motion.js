@@ -3,27 +3,6 @@
 window.Motion = (() => {
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  /* Split the text of an element into word spans, keeping inline markup (<b>, <mark>, <br>) intact. */
-  function splitWords(root, cls) {
-    const words = [];
-    const walk = node => {
-      for (const child of [...node.childNodes]) {
-        if (child.nodeType === 3) {
-          const frag = document.createDocumentFragment();
-          for (const part of child.textContent.split(/(\s+)/)) {
-            if (!part) continue;
-            if (/^\s+$/.test(part)) { frag.append(part); continue; }
-            const s = document.createElement("span"); s.className = cls; s.textContent = part; frag.append(s); words.push(s);
-          }
-          child.replaceWith(frag);
-        } else if (child.nodeType === 1 && !child.matches("svg, .tag, mark")) walk(child);
-        else if (child.nodeType === 1 && child.matches("mark")) { child.classList.add(cls); words.push(child); }
-      }
-    };
-    walk(root);
-    return words;
-  }
-
   function onScroll() {
     const max = document.documentElement.scrollHeight - innerHeight;
     const bar = document.getElementById("progress"); if (bar) bar.style.transform = `scaleX(${max > 0 ? Math.min(1, scrollY / max) : 0})`;
@@ -61,9 +40,9 @@ window.Motion = (() => {
   }
   document.addEventListener("scroll", e => { if (e.target.classList?.contains("strip")) edges(e.target); }, true);
 
-  function after(view) {
+  function after() {
     chromeHeight(); navInk();
     onScroll();
   }
-  return { after, navInk, splitWords, reduced, onScroll: queue };
+  return { after, navInk, reduced, onScroll: queue };
 })();

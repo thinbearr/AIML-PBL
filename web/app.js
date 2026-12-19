@@ -74,7 +74,7 @@ function readPlannerQuery(qs) {
     if (prop === "strategy") { if (Object.hasOwn(STRAT, value)) ST[prop] = value; }
     else if (typeof ST[prop] === "boolean") { if (value === "0" || value === "1") ST[prop] = value === "1"; }
     else if (Number.isFinite(number) && value.trim() !== "") {
-      if (prop === "pct") ST.pct = Math.min(40, Math.max(5, +number.toFixed(2)));
+      if (prop === "pct") ST.pct = Math.min(40, Math.max(0, +number.toFixed(2)));
       if (prop === "dt") ST.dt = Math.min(60, Math.max(5, Math.round(number)));
       if (prop === "robustSigma") ST.robustSigma = number === .2 ? .2 : 0;
     }
@@ -99,7 +99,7 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 
 /* ---------- shared UI blocks ---------- */
 function head(p) {
-  const page = PAGES[window.HEADPAGE || location.hash.slice(2).split("?")[0]] || PAGES.intro;
+  const page = PAGES[p.page || location.hash.slice(2).split("?")[0]] || PAGES.intro;
   const notes = {
     model:["Calibration","A calibrated probability can be compared with the observed exploitation rate."],
     network:["Exposure","The exposure weight represents a host’s position in the simulated network."],
@@ -211,7 +211,7 @@ function enterOverlay(focusTarget) {
 }
 function flyDrawer(closing) {
   const drawer = $("#drawer");
-  if (!drawerMarker?.isConnected || Motion.reduced()) return null;
+  if (!drawerMarker?.isConnected || Motion.reduced() || !drawer.animate) return null;
   const start = drawerMarker.getBoundingClientRect(), end = drawer.getBoundingClientRect();
   if (!start.width || !end.width) return null;
   const marker = {transform:`translate(${start.left-end.left}px,${start.top-end.top}px) scale(${start.width/end.width},${start.height/end.height})`,opacity:.45};
@@ -255,7 +255,7 @@ function table(host, rows, cols, o = {}) {
     const pages = Math.max(1, Math.ceil(sorted.length / size)); page = Math.min(page, pages - 1);
     const part = sorted.slice(page * size, page * size + size);
     if (o.state) Object.assign(o.state,{sortKey,desc,page});
-    host.innerHTML = `<div class="tw stack"><table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""} ${c.k === sortKey ? "sorted" : ""}" aria-sort="${c.k === sortKey ? (desc ? "descending" : "ascending") : "none"}" data-k="${c.k}"><button class="sort-btn">${c.label}${c.k === sortKey ? (desc ? " ↓" : " ↑") : ""}</button></th>`).join("")}</tr></thead>
+    host.innerHTML = `<div class="tw stack" tabindex="0" role="region" aria-label="Scrollable results table"><table><thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""} ${c.k === sortKey ? "sorted" : ""}" aria-sort="${c.k === sortKey ? (desc ? "descending" : "ascending") : "none"}" data-k="${c.k}"><button class="sort-btn">${c.label}${c.k === sortKey ? (desc ? " ↓" : " ↑") : ""}</button></th>`).join("")}</tr></thead>
     <tbody>${part.length ? part.map((r, i) => `<tr ${o.onRow ? 'tabindex="0"' : ""} class="${o.onRow ? "click" : ""} ${o.selKey && r[o.selKey.k] === o.selKey.v ? "sel" : ""}" data-i="${rows.indexOf(r)}"${o.key ? ` data-row-key="${esc(r[o.key])}"` : ""}>${cols.map(c => `<td class="${c.num ? "num" : ""}" data-l="${esc(c.label)}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k])}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${cols.length}" class="mut">${o.empty || "No rows"}</td></tr>`}</tbody></table></div>
     <div class="pager"><span>${sorted.length} rows</span><button class="btn ghost sm" data-p="-1" ${page === 0 ? "disabled" : ""}>‹ Prev</button><span>${page + 1} / ${pages}</span><button class="btn ghost sm" data-p="1" ${page >= pages - 1 ? "disabled" : ""}>Next ›</button></div>`;
     $$("th", host).forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortKey) desc = !desc; else { sortKey = k; desc = true; } const focus = th.contains(document.activeElement); draw(); if (focus) host.querySelector(`[data-k="${k}"] button`).focus(); });
@@ -362,8 +362,7 @@ async function route(force) {
     location.replace("#/tool?" + qs); return;
   }
   const query = new URLSearchParams(location.hash.split("?")[1]);
-  if (id === "tool" || id === "network" || id === "replay") readPlannerQuery(query);
-  if (id === "tool") writePlannerQuery();
+  if (["tool","network","replay"].includes(id)) {readPlannerQuery(query);writePlannerQuery();}
   const page = PAGES[id] || PAGES.intro, tok = ++_routeToken;
   TT.hide();
   const section = page.id === "tool" ? "tool" : "about";
@@ -374,31 +373,23 @@ async function route(force) {
   $$(".nav[data-id]").forEach(n => n.classList.toggle("on", n.dataset.id === page.id)); closeDrawer(true);
   window.Motion?.navInk();
   const v = $("#view");
-  let rendered;
-  // Replace immediately so navigation remains responsive while the page loads.
-  const draw = () => {
-    leavePage();
-    window.Story?.leave();
-    document.querySelector(".print-plan")?.remove();
-    document.body.classList.toggle("is-story", page.id === "intro");
-    v.innerHTML = `<div class="card"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
-    if (!force) scrollTo({ top: 0 });
-    rendered = Promise.resolve().then(() => page.render(v, tok)).catch(e => {
-      if (tok === _routeToken) v.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="mut">${esc(e.message)}</p></div>`;
-      console.error(e);
-    });
-    return rendered;
-  };
-  await draw();
+  leavePage();
+  window.Story?.leave();
+  document.querySelector(".print-plan")?.remove();
+  document.body.classList.toggle("is-story",page.id==="intro");
+  v.innerHTML=`<div class="card" role="status" aria-label="Loading page"><div class="skel" style="width:40%;margin-bottom:12px"></div><div class="skel" style="width:80%;margin-bottom:8px"></div><div class="skel" style="width:65%"></div></div>`;
+  if(!force)scrollTo({top:0});
+  try {await page.render(v,tok);}
+  catch(e){
+    if(tok!==_routeToken||e.name==="AbortError")return;
+    v.innerHTML=`<div class="card" role="alert"><h2>Could not load this page</h2><p class="mut">${esc(e.message)}</p><button class="btn ghost" id="route-retry">Retry</button></div>`;
+    $("#route-retry").onclick=()=>route(true);
+  }
   if (tok !== _routeToken) return;
   if (page.hidden) {
     $("#view .sectionhead")?.insertAdjacentHTML("afterend", '<div class="pagelinks"><a class="btn ghost sm" href="#/planner">Return to planner</a></div>');
   }
-  if (page.id === "evidence") $("#view .sectionhead")?.insertAdjacentHTML("afterend", '<div class="pagelinks"><a class="btn" href="#/replay">Replay two strategies on this inventory</a></div>');
-  if (page.id === "planner") {
-    $("#view .sectionhead")?.insertAdjacentHTML("afterend", `<div class="pagelinks">${["network","replay","upload","pareto","evidence"].map(id=>`<a class="btn ghost sm" href="#/${id}">${PAGES[id].nav}</a>`).join("")}</div>`);
-  }
-  window.Motion?.after(v, page);
+  window.Motion?.after();
 }
 window.addEventListener("hashchange", () => route());
 

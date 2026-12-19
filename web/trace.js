@@ -8,10 +8,12 @@ async function traceCve(card, svg) {
   ticket.innerHTML = `<span class="figure-label">Specimen</span><div class="trace-value">Loading a CVE from the current plan…</div><span></span>`;
   card.querySelector(".caption").before(ticket);
   let plan, detail;
+  const request=new AbortController();
+  onPageLeave(()=>request.abort());
   try {
-    plan = ST.plan?.inventory_id === ST.meta.inventory_id && ST.plan.plan?.length ? ST.plan : await api("/api/plan", planParams());
+    plan = ST.plan?.inventory_id === ST.meta.inventory_id && ST.plan.plan?.length ? ST.plan : await api("/api/plan",planParams(),"GET",request.signal);
     if (!plan.plan.length) throw new Error("The current plan selects no patches.");
-    detail = await api("/api/patch", {id: plan.plan[0].patch_id, inventory_id: plan.inventory_id});
+    detail = await api("/api/patch",{id:plan.plan[0].patch_id,inventory_id:plan.inventory_id},"GET",request.signal);
   } catch (e) { ticket.querySelector(".trace-value").textContent = "Trace unavailable: " + e.message; return; }
   if (!card.isConnected) return;
   const p = detail.patch, c = detail.cves[0], f = detail.formula, s = STRAT[plan.strategy].name;
@@ -80,19 +82,22 @@ async function traceCve(card, svg) {
   const queue = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; onScroll(); }); };
   addEventListener("scroll", queue, {passive: true});
   addEventListener("resize", queue);
+  let playback=0,auto=0;
+  onPageLeave(()=>{removeEventListener("scroll",queue);removeEventListener("resize",queue);cancelAnimationFrame(frame);cancelAnimationFrame(playback);clearTimeout(auto);});
   function play() {
+    if(reduced()){place(1);button.textContent="Trace again";return;}
     const start = performance.now(), duration = 6500;
     playing = true; button.disabled = true;
     const tick = now => {
       if (!card.isConnected) return;
       const t = Math.min(1, (now - start) / duration);
       place(t);
-      if (t < 1) requestAnimationFrame(tick);
+      if (t < 1) playback=requestAnimationFrame(tick);
       else { playing = null; button.disabled = false; button.textContent = "Trace again"; }
     };
-    requestAnimationFrame(tick);
+    playback=requestAnimationFrame(tick);
   }
   button.onclick = play;
   onScroll();
-  if (new URLSearchParams(location.hash.split("?")[1]).has("trace")) { card.scrollIntoView({block: "center"}); setTimeout(play, 400); }
+  if (new URLSearchParams(location.hash.split("?")[1]).has("trace")) { card.scrollIntoView({block: "center"}); auto=setTimeout(play,400); }
 }

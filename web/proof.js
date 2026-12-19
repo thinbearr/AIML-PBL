@@ -29,14 +29,14 @@ function renderProof(out, sw, ord, px = "pf") {
           <p class="caption">Out of ${N} dangerous exposures. The gap between the top bar and the CVSS bar is the number of real attack paths our model closes that the usual approach leaves open.</p></section>
       </div>
       <section class="card mt"><h3>The same comparison in numbers</h3>
-        <table class="tbl"><thead><tr><th>Method</th><th class="num">10% of hours</th><th class="num">20% of hours</th><th class="num">30% of hours</th><th class="num">Fixed at 20% (of ${N})</th></tr></thead><tbody>
+        <table tabindex="0" class="tbl"><thead><tr><th>Method</th><th class="num">10% of hours</th><th class="num">20% of hours</th><th class="num">30% of hours</th><th class="num">Fixed at 20% (of ${N})</th></tr></thead><tbody>
         ${order.map(s => `<tr${s === "ml_ilp" ? ' class="hi"' : ""}><td>${PROOF_NAMES[s]}</td>${row(s, 10)}${row(s, 20)}${row(s, 30)}<td class="num">${fixed(at(s, 20))}</td></tr>`).join("")}</tbody></table>
         <p class="caption">${wins === 3 ? "Our model is on top at all three budgets on this inventory." : `Our model is on top at ${wins} of the 3 budgets shown; the table shows the others plainly.`} Patch hours are a share of the effort needed to fix everything (${nf(sw.total_hours)} hours, ${sw.patches} patches).</p></section>`;
     const outcome = r => r.label === 1 ? `<span class="tag bad">✓ exploited${r.days != null ? ` after ${r.days} d` : ""}</span>` : r.label === 0 ? `<span class="tag">✗ never exploited</span>` : `<span class="tag">too recent</span>`;
     const top = ord.models.map(m => ({ ...m, hits: m.hits_in_top })), most = Math.max(...top.map(m => m.hits));
     out.insertAdjacentHTML("beforeend", `<section class="card mt"><h3>What each model put first, and what really happened</h3>
       <p class="sub">Every model ranks the ${nf(ord.n_cves)} CVEs in this inventory whose outcome is known (very recent CVEs are left out because nobody can judge them yet). Below is the top 10 each one chose, in order. Outcomes are hidden so you can judge the lists yourself; press Reveal to see which CVEs were really added to the CISA exploited list.</p>
-      <button class="btn" id="${px}-reveal" style="margin:6px 0 12px">Reveal what really happened</button><div class="tw pf-hide" id="${px}-rank" style="max-height:none;overflow-x:auto"><table class="tbl"><thead><tr><th></th>${top.map(m => `<th${m.key === "p_exploit" ? ' class="hi"' : ""}>${m.name}</th>`).join("")}</tr></thead><tbody>
+      <button class="btn" id="${px}-reveal" style="margin:6px 0 12px">Reveal what really happened</button><div class="tw pf-hide" tabindex="0" role="region" aria-label="Scrollable ranking table" id="${px}-rank" style="max-height:none;overflow-x:auto"><table tabindex="0" class="tbl"><thead><tr><th></th>${top.map(m => `<th${m.key === "p_exploit" ? ' class="hi"' : ""}>${m.name}</th>`).join("")}</tr></thead><tbody>
       <tr class="reveal-only"><td><b>Really exploited, out of its top 10</b></td>${top.map(m => `<td${m.key === "p_exploit" ? ' class="hi"' : ""}><b>${m.hits} of ${m.top.length}</b></td>`).join("")}</tr>
       <tr class="reveal-only"><td>First exploited CVE appears at rank</td>${top.map(m => `<td>${m.first_hit_rank ?? "none"}</td>`).join("")}</tr>
       ${Array.from({ length: ord.n }, (_, i) => `<tr><td class="mut">#${i + 1}</td>${top.map(m => { const r = m.top[i]; return r ? `<td${m.key === "p_exploit" ? ' class="hi"' : ""}><code>${esc(r.cve_id)}</code><br><span class="mut small">${esc(String(r.product || "").replaceAll("_", " "))}</span><span class="reveal-only"><br>${outcome(r)}</span></td>` : "<td></td>"; }).join("")}</tr>`).join("")}
@@ -51,15 +51,18 @@ function renderProof(out, sw, ord, px = "pf") {
   }
 
 PAGES.proof.render = async (v, token) => {
-  v.innerHTML = head({ title: "Prove it on an older year", lede: "A current inventory cannot be graded, because nobody knows yet which of its CVEs will be exploited. So upload an inventory of older vulnerabilities (2023 or 2024). We replay it with every method and check each one against what really happened." }) + `
+  v.innerHTML = head({ page:"proof", title: "Prove it on an older year", lede: "A current inventory cannot be graded, because nobody knows yet which of its CVEs will be exploited. So upload an inventory of older vulnerabilities (2023 or 2024). We replay it with every method and check each one against what really happened." }) + `
     <div class="card mt"><div class="drop" id="pf-drop" role="button" tabindex="0"><b>⇪ Drop an older-year inventory CSV here, or click to browse</b><span>Hosts with CVEs from 2023 to 2024 · this does not change the inventory you loaded above</span><input type="file" id="pf-file" accept=".csv,text/csv" hidden></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn" id="pf-sample">Use sample 2024 Q1 inventory</button><a class="btn ghost" href="/sample_proof_inventory.csv" download="inventory_q1_2024.csv">↓ Sample CSV</a></div></div>
     <div id="pf-out"></div>`;
   const out = $("#pf-out");
+  let version=0,request;
+  onPageLeave(()=>{request?.abort();++version;});
   const run = async (csv, name) => {
+    if(!out.isConnected)return;request?.abort();request=new AbortController();const ticket=++version;
     out.innerHTML = `<div class="card mt"><div class="skel" style="width:60%;margin-bottom:10px"></div><div class="skel" style="width:80%"></div><p class="mut small">Replaying every method on ${esc(name)}, about 15 seconds…</p></div>`;
-    try { const j = await api("/api/proof", { csv, name }, "POST"); if (out.isConnected) renderProof(out, j.sweep, j.orders); }
-    catch (e) { out.innerHTML = `<div class="callout mt">Could not read this file: ${esc(e.message)}. It needs a host column and a cve (or software) column.</div>`; }
+    try { const j = await api("/api/proof", { csv, name }, "POST",request.signal); if (out.isConnected&&ticket===version) renderProof(out, j.sweep, j.orders); }
+    catch (e) { if(out.isConnected&&ticket===version&&e.name!=="AbortError")out.innerHTML = `<div class="callout mt">Could not read this file: ${esc(e.message)}. It needs a host column and a cve (or software) column.</div>`; }
   };
   const drop = $("#pf-drop"), file = $("#pf-file");
   drop.onclick = e => { if (e.target !== file) file.click(); };

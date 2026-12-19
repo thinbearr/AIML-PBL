@@ -104,7 +104,7 @@ a.pill:hover{text-decoration:underline;text-underline-offset:3px}
   .fig-delta{font-size:12.5px}
   .fig-sub,.fig-scale{font-size:11px}
   .fig-head{font-size:11px}
-  .card>table,.card>div>table{display:block;max-width:100%;overflow-x:auto}
+  .card>table,.card>div:not(.tw)>table{display:block;max-width:100%;overflow-x:auto}
 }
 @media (max-width:540px){
   .tw.stack{overflow:visible;max-height:none;border:0}

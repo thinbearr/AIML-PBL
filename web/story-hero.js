@@ -1,4 +1,4 @@
-﻿/* Scroll-driven ranking diagram. All observed positives appear; the remaining points
+/* Scroll-driven ranking diagram. All observed positives appear; the remaining points
    sample the test set proportionally. Rank positions are reconstructed from the API's discovery curve. */
 export function mountHero(canvas, axis, caption, impact) {
   const ctx=canvas.getContext("2d");
@@ -27,7 +27,7 @@ export function mountHero(canvas, axis, caption, impact) {
   axis.innerHTML=`<span class="grp top-group">Top ${number(limit)} · ${number(found)} exploited</span><span class="grp other-group">Remaining ${number(total-limit)} · ${number(positives-found)} exploited</span><span class="rank-first">Rank 1</span><span class="rank-last">${number(limit)}</span>`;
   let width=0,height=0,progress=-1,theme,scale=1,positions=[],layout;
   function configure(){
-    const narrow=width<760;
+    const narrow=width<901;
     const start=narrow?{x:20,y:height*.73,w:width-40,h:height*.16}:{x:width*.6,y:height*.23,w:width*.35,h:height*.52};
     const top=narrow?{x:28,y:height*.44,w:width-56,h:height*.09}:{x:width*.09,y:height*.47,w:width*.56,h:height*.15};
     const rest=narrow?{x:28,y:height*.68,w:width-56,h:height*.15}:{x:width*.73,y:height*.43,w:width*.2,h:height*.22};

@@ -58,7 +58,7 @@ async function openMembers(owner) {
   const draw = members => {
     m.innerHTML = `<h2>Workspace members</h2>
       <p class="sub">Viewers read plans, editors also replace the inventory, owners also manage members.</p>
-      <table class="tbl"><tbody>${members.map(x => `<tr><td>${esc(x.username)}</td><td>${x.role}</td></tr>`).join("")}</tbody></table>
+      <table tabindex="0" class="tbl"><tbody>${members.map(x => `<tr><td>${esc(x.username)}</td><td>${x.role}</td></tr>`).join("")}</tbody></table>
       ${owner ? `<label class="f" for="mb-user">Username</label><input id="mb-user">
         <label class="f" for="mb-role">Role</label><select id="mb-role"><option>viewer</option><option>editor</option><option>owner</option><option value="none">remove</option></select>` : ""}
       <div style="display:flex;gap:10px;margin-top:20px">${owner ? `<button class="btn" id="mb-go">Apply</button>` : ""}<button class="btn ghost" id="mb-x">Close</button></div>

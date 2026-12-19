@@ -15,13 +15,13 @@ window.FX = (() => {
   }
 
   /* ---------------- command palette ---------------- */
-  let palette, input, list, items = [], active = 0, hostCache = null, cveTicket = 0, lastFocus = null;
+  let palette, input, list, items = [], active = 0, hostCache = null, cveTicket = 0, lastFocus = null, searchRequest;
   const isTyping = el => el?.closest?.("input,textarea,select,[contenteditable=true]");
   function buildPalette() {
     palette = document.createElement("div");
     palette.className = "fx-palette";
     palette.innerHTML = `<div class="fx-pal-box" role="dialog" aria-modal="true" aria-label="Go to a section, host or CVE">
-      <div class="fx-pal-field"><input type="text" role="combobox" aria-expanded="true" aria-controls="fx-pal-list" aria-autocomplete="list" placeholder="Page, host such as H012, or CVE id" spellcheck="false"></div>
+      <div class="fx-pal-field"><input type="text" aria-label="Search pages, hosts and CVEs" role="combobox" aria-expanded="true" aria-controls="fx-pal-list" aria-autocomplete="list" placeholder="Page, host such as H012, or CVE id" spellcheck="false"></div>
       <ul id="fx-pal-list" role="listbox"></ul>
       <footer><span>↑ ↓ move</span><span>Enter open</span><span>Esc close</span></footer></div>`;
     document.body.append(palette);
@@ -61,7 +61,7 @@ window.FX = (() => {
     return text.includes(q) ? 1 : 0;
   };
   async function refresh() {
-    const q = input.value.trim().toLowerCase(), ticket = ++cveTicket;
+    const q = input.value.trim().toLowerCase(), ticket = ++cveTicket;searchRequest?.abort();
     let pool = [...sections(), ...actions()];
     if (!q) { items = pool.slice(0, 14); active = 0; paint(); return; }
     const hostRows = (await hosts()).map(h => ({kind: "Host", label: h.host, meta: `${h.exposure} · risk ${nf(h.initial, 1)}`, run: () => { location.hash = `#/network?host=${encodeURIComponent(h.host)}`; }}));
@@ -71,7 +71,8 @@ window.FX = (() => {
     active = 0; paint();
     if (q.length >= 3) {
       try {
-        const d = await api("/api/cves", {q, sort: "p_exploit", split: "test"});   // the CVE page lists the test split
+        searchRequest=new AbortController();
+        const d = await api("/api/cves", {q, sort: "p_exploit", split: "test"},"GET",searchRequest.signal);   // the CVE page lists the test split
         if (ticket !== cveTicket || !palette.classList.contains("on")) return;
         const cves = d.rows.slice(0, 6).map(r => ({kind: "CVE", label: r.cve_id, meta: `${r.product} · p ${nf(r.p_exploit, 3)}`, run: () => openCve(r.cve_id)}));
         items = [...items.slice(0, 12 - Math.min(6, cves.length)), ...cves];
@@ -109,6 +110,7 @@ window.FX = (() => {
   }
   function closePalette() {
     if (!palette?.classList.contains("on")) return;
+    ++cveTicket;searchRequest?.abort();
     palette.classList.remove("on");
     if (!document.getElementById("drawer").classList.contains("open") && !document.getElementById("modal").classList.contains("on"))
       document.querySelector(".app").inert = false;

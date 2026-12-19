@@ -13,25 +13,27 @@ function replaySequence(rows, dependencies) {
 }
 
 PAGES.replay.render = (view,token) => {
-  view.innerHTML=head({title:"Where do the strategies disagree?",lede:"Give severity-first and ML + ILP the same hours. Replay their choices on the current inventory, then reveal how many later-exploited cases each plan covers."})+`
+  view.innerHTML=head({ page:"replay",title:"Where do the strategies disagree?",lede:"Give severity-first and ML + ILP the same hours. Replay their choices on the current inventory, then reveal how many later-exploited cases each plan covers."})+`
     <section class="replay lab card"><header class="lab-title"><div><span class="figure-label">Current inventory</span><h2>Strategy replay</h2></div><a href="#/network">Live risk map</a></header>
-    <div class="replay-settings"><label for="replay-budget">Patch budget <b id="replay-pct">${budgetPercent(ST.pct)}%</b></label><input type="range" step="any" id="replay-budget" min="5" max="40" value="${ST.pct}">
+    <div class="replay-settings"><label for="replay-budget">Patch budget <b id="replay-pct">${budgetPercent(ST.pct)}%</b></label><input type="range" step="any" id="replay-budget" min="0" max="40" value="${ST.pct}">
       <span>${ST.dt}% downtime window · Dependencies ${ST.deps?"on":"off"}</span></div>
     <p class="replay-status" role="status"></p><div id="replay-results"></div></section>`;
   const root=view.querySelector(".replay"), budget=root.querySelector("#replay-budget"), output=root.querySelector("#replay-results");
-  let version=0,timer;
+  let version=0,timer,requestController;
+  onPageLeave(()=>{clearTimeout(timer);requestController?.abort();++version;});
   const alive=()=>root.isConnected && token===_routeToken;
   function request(delayed) {
     const ticket=++version,pct=Number(budget.value);
-    clearTimeout(timer);output.replaceChildren();
+    clearTimeout(timer);requestController?.abort();output.replaceChildren();
     root.querySelector("#replay-pct").textContent=budgetPercent(pct)+"%";
     root.querySelector(".replay-status").textContent="Solving both strategies…";
     async function solve() {
       if(!alive() || version!==ticket) return;
       try {
-        const data=await api("/api/replay",{...planParams(),pct});
+        requestController=new AbortController();
+        const data=await api("/api/replay",{...planParams(),pct},"GET",requestController.signal);
         if(!alive() || version!==ticket) return;
-        if(ST.pct!==pct) {ST.pct=pct;ST.plan=null;ST.strategies=null;}
+        if(ST.pct!==pct) {ST.pct=pct;writePlannerQuery(true);ST.plan=null;ST.strategies=null;}
         root.querySelector(".replay-status").textContent=`Each plan can spend up to ${nf(data.budget,1)} hours on the same ${ST.meta.hosts} hosts.`;
         display(data,ticket);
       } catch(error) {
@@ -93,6 +95,7 @@ PAGES.replay.render = (view,token) => {
     }
     play.onclick=()=>{
       if(playing) {stop();return;}
+      if(Motion.reduced()){step=total;draw();stop();return;}
       if(step>=total) step=0;
       playing=true;play.textContent="Pause replay";draw();timer=setTimeout(advance,160);
     };

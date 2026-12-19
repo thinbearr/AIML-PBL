@@ -16,7 +16,7 @@ PAGES.status.render = async (v, token) => {
   const driftTone = d => !d ? "off" : !d.drift_detected ? "good" : d.severity === "high" ? "bad" : "warn";
   const sev = d => !d ? "not run" : d.drift_detected ? `shift ${esc(d.severity || "")}` : "no shift";
   const followUp = live && live.cves ? 100 * live.unlabelled / live.cves : null;
-  v.innerHTML = head({ title: "System status", lede: "What the server is running, how fresh the live data is, whether new CVEs still look like the data the model learned from, and the optimizer jobs started from this browser." }) + `
+  v.innerHTML = head({ page:"status", title: "System status", lede: "What the server is running, how fresh the live data is, whether new CVEs still look like the data the model learned from, and the optimizer jobs started from this browser." }) + `
     <div class="figband">${figs([
       fig({ kind: "watch", label: "Service", value: h.status === "ok" ? "Online" : esc(h.status), sub: `${esc(h.storage)} storage · ${esc(h.mode)} mode · ${h.tls ? "HTTPS" : "plain HTTP"}`, note: "" }),
       rf ? fig({ kind: "watch", label: "Live catalogue age", value: rf.catalogue_age_hours == null ? "–" : nf(rf.catalogue_age_hours, 1), unit: rf.catalogue_age_hours == null ? "" : "h", better: "down",

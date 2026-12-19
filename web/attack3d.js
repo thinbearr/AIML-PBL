@@ -45,6 +45,7 @@ export function mountTowers(stage, hosts, opts) {
   const context = canvas.getContext("webgl2",{antialias:true,alpha:true});
   if (!context) throw new Error("WebGL2 unavailable");
   const renderer = new THREE.WebGLRenderer({canvas,context,antialias:true,alpha:true});
+  canvas.style.display=hint.style.display="none";
   stage.append(canvas, hint);
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
@@ -169,7 +170,7 @@ export function mountTowers(stage, hosts, opts) {
   function resize() {
     const width = canvas.clientWidth || stage.clientWidth;
     if (!width) return;
-    const height = Math.round(width * 418 / 850);
+    const height=canvas.clientHeight || Math.round(width*418/850);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     radius = width < 560 ? 22 : 18;
@@ -327,7 +328,8 @@ export function mountTowers(stage, hosts, opts) {
     const ease=progress*progress*(3-2*progress);
     target.lerpVectors(origin,focus,reduced()?1:ease);
     const ending=Math.max(0,Math.min(1,(t-(run.end-.55))/.55));
-    target.lerp(overview,ending);radius=10+8*ending;pitch=.36+.04*ending;
+    const wide=canvas.clientWidth>=560, nearRadius=wide?10:12, farRadius=wide?18:22;
+    target.lerp(overview,ending);radius=nearRadius+(farRadius-nearRadius)*ending;pitch=.36+.04*ending;
     yaw=-.65+.2*(end.x/W);
   }
   function cinematicFrame(run,t) {
@@ -355,6 +357,6 @@ export function mountTowers(stage, hosts, opts) {
     },
     frame: cinematicFrame,
     settle(run) { cinematicFrame(run,run.end); },
-    clearBreach() { breached.clear(); sparks.count=0; target.set(0,2.3,0); radius=18; start(); }
+    clearBreach() { breached.clear(); sparks.count=0; target.set(0,2.3,0); radius=canvas.clientWidth<560?22:18; start(); }
   };
 }

@@ -34,7 +34,7 @@
   .lane .nm{font:500 15px/1.2 var(--sans)}
   .lane .nm small{display:block;font:400 13px/1.4 var(--sans);color:var(--mut);margin-top:4px}
   .lane .tr{position:relative;height:28px;border-radius:6px;background:var(--surface);overflow:hidden}
-  .lane .tr i{position:absolute;inset:0 auto 0 0;width:0;background:var(--c);border-radius:6px;transition:width 1s var(--ease);transition-delay:calc(min(var(--k),6) * 60ms)}
+  .lane .tr i{position:absolute;inset:0 auto 0 0;width:0;background:var(--c);border-radius:6px;transform-origin:left}
   .lane .vv{font:500 20px/1 var(--sans);text-align:right;font-variant-numeric:tabular-nums}
   .lane.hi .nm{color:var(--ink)}
   .lane:not(.hi) .vv{color:var(--ink2)}
@@ -48,8 +48,7 @@
   .curve .ax{stroke:var(--line2);stroke-width:1}
   .curve .grid{stroke:var(--line);stroke-width:1}
   .curve text{fill:var(--mut);font:400 13px var(--sans)}
-  .curve .ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-dasharray:var(--len);stroke-dashoffset:var(--len);transition:stroke-dashoffset 1.6s var(--ease)}
-  .curve-wrap.in .curve .ln{stroke-dashoffset:0}
+  .curve .ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-dashoffset:0}
   .curve .end{font:500 13px var(--sans);fill:var(--ink)}
   .curve-legend{display:flex;gap:24px;flex-wrap:wrap;margin-top:8px;font:400 13px/1 var(--sans);color:var(--ink2)}
   .curve-legend i{display:inline-block;width:16px;height:2px;margin-right:8px;vertical-align:3px}
@@ -65,7 +64,7 @@
   .console-out{display:grid;gap:8px;align-content:start}
   .console-out .lane{grid-template-columns:minmax(112px,152px) 1fr 64px;gap:12px}
   .console-out .lane .tr{height:20px}
-  .console-out .lane .tr i{transition:width .4s var(--ease);transition-delay:0s}
+  .console-out .lane .tr i{transform-origin:left}
   .console-out .lane .vv{font-size:16px}
   .console-out .meta{font:400 13px/1.5 var(--sans);color:var(--mut);margin-top:8px}
   .cta{grid-column:1/-1;justify-self:start;display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 20px;border-radius:10px;background:var(--acc);color:var(--button-text);
@@ -187,3 +186,5 @@
   .story .arch-visual{padding:12px}
   .story .arch-bar{grid-template-columns:minmax(92px,1fr) minmax(35px,.7fr) auto;gap:6px}
 }
+
+.story .hero-legend[hidden]{display:none}

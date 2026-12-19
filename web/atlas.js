@@ -172,15 +172,12 @@ function bindAtlas(figure, weights) {
   const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;previous=0;schedule();});
   observer.observe(figure);
   const resize=new ResizeObserver(schedule);resize.observe(screen);
-  const theme=new MutationObserver(()=>{readInk();draw();});theme.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+  const theme=new MutationObserver(()=>{readInk();schedule();});theme.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
   document.addEventListener("visibilitychange",schedule);
-  // A forced refresh may replace the view without changing the URL.
-  const lifetime=new MutationObserver(()=>{
-    if(figure.isConnected) return;
-    cancelAnimationFrame(frame);observer.disconnect();resize.disconnect();theme.disconnect();lifetime.disconnect();
+  function dispose(){
+    cancelAnimationFrame(frame);frame=0;observer.disconnect();resize.disconnect();theme.disconnect();
     document.removeEventListener("visibilitychange",schedule);
-  });
-  lifetime.observe(document.getElementById("view"),{childList:true});
+  }
   select("internet");
-  return {turn(p) { if(preference.matches) return; turned=(p-.5)*2.4;schedule(); }};
+  return {dispose,turn(p) { if(preference.matches) return; turned=(p-.5)*2.4;schedule(); }};
 }

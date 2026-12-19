@@ -66,7 +66,7 @@ window.Story = (() => {
     const I = D.impact, wrap = $(".curve-wrap", root);
     if (!I?.series?.planner) { wrap.hidden = true; return; }
     const ks = I.ks, narrow = innerWidth < 700;   // phones: a smaller drawing keeps the axis text readable; the legend then carries the end values
-    const W = narrow ? 400 : 800, H = narrow ? 300 : 340, L = narrow ? 40 : 56, R = narrow ? 12 : 120, T = 16, B = 44, xmax = ks[ks.length - 1], ymax = Math.ceil((I.positives || 150) / 50) * 50;
+    const W = narrow ? 400 : 800, H = narrow ? 300 : 340, L = narrow ? 40 : 56, R = narrow ? 12 : 120, T = 16, B = 44, xmax = ks[ks.length - 1], ymax = Math.max(50,Math.ceil(I.positives / 50) * 50);
     const x = v => L + v / xmax * (W - L - R), y = v => H - B - v / ymax * (H - T - B);
     const series = [["Our model", I.series.planner, "var(--acc)"], ["EPSS alone", I.series.epss, "var(--bar-2)"], ["CVSS alone", I.series.cvss, "var(--bar-3)"]].filter(s => s[1]);
     const rnd = I.random || [];
@@ -79,18 +79,31 @@ window.Story = (() => {
       + series.map(([n, v, c]) => `<path class="ln" d="${path(v)}" style="stroke:${c}"/>${narrow ? "" : `<text class="end" x="${x(xmax) + 8}" y="${y(v[v.length - 1][1]) + 4}">${esc(n)} · ${nf(v[v.length - 1][1])}</text>`}`).join("")
       + `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">CVEs reviewed, highest score first</text><line class="hover-line" id="hv" y1="${T}" y2="${H - B}" x1="-10" x2="-10"/>`;
     $("#curve").setAttribute("viewBox", `0 0 ${W} ${H}`);
-    $$("#curve .ln").forEach(p => p.style.setProperty("--len", p.getTotalLength()));
     $("#curve-legend").innerHTML = series.map(([n, v, c]) => `<span><i style="background:${c}"></i>${n}${narrow ? ` · ${nf(v[v.length - 1][1])}` : ""}</span>`).join("") + (rnd.length ? `<span><i class="dash"></i>Random</span>` : "");
     const svg = $("#curve"), tip = document.createElement("div"); wrap.style.position = "relative"; tip.className = "tip"; tip.hidden = true; wrap.append(tip);
-    svg.onpointermove = e => {
-      const b = svg.getBoundingClientRect(), sx = (e.clientX - b.left) / b.width * W;
-      if (sx < L || sx > W - R) { tip.hidden = true; return; }
-      const val = (sx - L) / (W - L - R) * xmax; let i = 0; while (i < ks.length - 1 && ks[i + 1] <= val) i++;
-      $("#hv").setAttribute("x1", x(ks[i])); $("#hv").setAttribute("x2", x(ks[i])); $("#hv").classList.add("on");
-      tip.hidden = false; tip.innerHTML = `top ${nf(ks[i])}<br>${series.map(([n, v]) => `${n}: <b>${nf(v[i]?.[1])}</b>`).join("<br>")}`;
-      tip.style.left = `${(x(ks[i]) / W) * b.width + svg.getBoundingClientRect().left - wrap.getBoundingClientRect().left}px`; tip.style.top = `${e.clientY - wrap.getBoundingClientRect().top}px`;
+    let index=0;
+    function probe(i,clientY){
+      index=Math.max(0,Math.min(ks.length-1,i));
+      const box=svg.getBoundingClientRect(),container=wrap.getBoundingClientRect();
+      $("#hv").setAttribute("x1",x(ks[index]));$("#hv").setAttribute("x2",x(ks[index]));$("#hv").classList.add("on");
+      tip.hidden=false;tip.innerHTML=`Top ${nf(ks[index])}<br>${series.map(([name,values])=>`${name}: <b>${nf(values[index]?.[1])}</b>`).join("<br>")}`;
+      tip.style.left=Math.max(70,Math.min(container.width-70,x(ks[index])/W*box.width+box.left-container.left))+"px";
+      tip.style.top=(clientY??box.top+box.height*.4)-container.top+"px";
+      svg.setAttribute("aria-label",`Top ${nf(ks[index])} CVEs. ${series.map(([name,values])=>`${name}: ${nf(values[index]?.[1])} exploited CVEs found`).join(". ")}`);
+    }
+    function pointer(e){
+      const box=svg.getBoundingClientRect(),sx=(e.clientX-box.left)/box.width*W;
+      if(sx<L||sx>W-R){tip.hidden=true;return;}
+      const value=(sx-L)/(W-L-R)*xmax;
+      let i=0;while(i<ks.length-1&&ks[i+1]<=value)i++;
+      probe(i,e.clientY);
+    }
+    const hide=()=>{tip.hidden=true;$("#hv").classList.remove("on");};
+    svg.tabIndex=0;svg.onpointermove=pointer;svg.onclick=pointer;svg.onpointerleave=hide;svg.onblur=hide;svg.onfocus=()=>probe(index);
+    svg.onkeydown=e=>{
+      const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:ks.length-1}[e.key];
+      if(next!==undefined){e.preventDefault();probe(next);}
     };
-    svg.onpointerleave = () => { tip.hidden = true; $("#hv").classList.remove("on"); };
   }
 
   /* ---------- try it: live re-planning on the loaded inventory ---------- */
@@ -103,17 +116,18 @@ window.Story = (() => {
         + `<p class="meta">Modelled risk removed (0–100%). ML + ILP: ${nf(by.ml_ilp?.n_selected)} patches, ${nf(by.ml_ilp?.cost_used, 0)} h, solved in ${nf(by.ml_ilp?.runtime_s, 2)} s · ${ST.meta.source === "upload" ? "your inventory" : "network"} of ${nf(ST.meta.hosts)} hosts and ${nf(ST.meta.patches)} patches</p>`;
     };
     if (D.strategies) draw(D.strategies); else out.innerHTML = `<p class="meta">The planners could not be reached. Move the slider to try again.</p>`;
-    let timer, seq = 0;
+    let timer, seq=0, request;
+    onPageLeave(()=>{clearTimeout(timer);request?.abort();++seq;});
     input.oninput = () => {
       $("#s-budget-out").textContent = `${input.value}%`;
-      const mine=++seq;clearTimeout(timer); timer = setTimeout(async () => {
+      const mine=++seq;request?.abort();clearTimeout(timer); timer = setTimeout(async () => {
         if(!out.isConnected||mine!==seq)return;out.classList.add("busy");
-        try { const list = await api("/api/strategies", planQuery(input.value)); if (mine === seq && out.isConnected) draw(list); }
+        try { request=new AbortController();const list = await api("/api/strategies",planQuery(input.value),"GET",request.signal); if (mine === seq && out.isConnected) draw(list); }
         catch (e) { if (mine === seq && out.isConnected) { $(".try-err", out)?.remove(); out.insertAdjacentHTML("beforeend", `<p class="meta try-err">Could not re-plan: ${esc(e.message)}</p>`); } }
         finally { if (mine === seq) out.classList.remove("busy"); }
       }, 260);
     };
-    $("#s-open-planner").onclick = () => { ST.pct = Math.min(40,Math.max(5,+input.value)); ST.plan = null; ST.strategies = null; $("#s-open-planner").href=plannerLink("tool",{s:"planner"}); };   // carry the chosen budget into the planner
+    $("#s-open-planner").onclick = () => { ST.pct = Math.min(40,Math.max(0,+input.value)); ST.plan = null; ST.strategies = null; $("#s-open-planner").href=plannerLink("tool",{s:"planner"}); };   // carry the chosen budget into the planner
   }
 
   function renderLimits(D) {
@@ -122,15 +136,15 @@ window.Story = (() => {
       ["The 2024 test year chose nothing", `Models, thresholds and settings were chosen on ${(meta.selection_years || [2022, 2023]).join(" and ")} validation. 2024 was kept out of those choices.`],
       ["The historical study is not fully publication-time", "Frozen NVD records can include enrichment added after publication. Live CVEs are scored from their first NVD receipt by a separate receipt-aware model."],
       lp.legacy_planner && lp.epss && ["The frozen model fails on receipt-only 2025 data", `On Jan–Oct 2025 CVEs scored from original NVD receipts, the frozen planner reached PR-AUC ${nf(lp.legacy_planner.pr_auc, 3)} against EPSS ${nf(lp.epss.pr_auc, 3)}. That is why live records are routed to the receipt model.`],
-      ["The networks are simulated", `The backtest runs real CVEs and real software on ${nf(D.compare?.n_inventories || 20)} generated inventories. A pilot on a real organisation's data has not been done yet.`],
+      ["The networks are simulated", `The backtest runs real CVEs and real software on ${nf(D.compare?.n_inventories)} generated inventories. A pilot on a real organisation's data has not been done yet.`],
       ["Modelled risk is not exploitation", "“Risk removed” is the model's own estimate. “Dangerous exposures fixed” is the check against CISA KEV."],
       ["KEV is a floor, not the truth", "KEV lists exploitation CISA has confirmed. A CVE missing from KEV may still be exploited."],
     ] : [
       ["This is the synthetic study", "CVE records, KEV labels and EPSS scores are generated with the real schema. Nothing here measures real-world accuracy."],
-      ["The networks are simulated", `Strategies are compared on ${nf(D.compare?.n_inventories || 20)} generated inventories.`],
+      ["The networks are simulated", `Strategies are compared on ${nf(D.compare?.n_inventories)} generated inventories.`],
       ["Modelled risk is not exploitation", "“Risk removed” is the model's own estimate, not an observed outcome."],
     ]).filter(Boolean);
-    $("#limit-list").innerHTML = items.map(([b, s], i) => `<li class="reveal" style="transition-delay:${Math.min(i, 5) * 50}ms"><b>${esc(b)}</b><span>${esc(s)}</span></li>`).join("");
+    $("#limit-list").innerHTML = items.map(([b, s]) => `<li><b>${esc(b)}</b><span>${esc(s)}</span></li>`).join("");
   }
 
   const MORE = [["model", "Every metric, interval and candidate behind the probability, and a CVE explained feature by feature."],
@@ -143,7 +157,7 @@ window.Story = (() => {
   <section class="s-hero" id="s-hero"><div class="hero-stage">
     <canvas id="hero-canvas" aria-hidden="true"></canvas><div class="hero-axis" id="hero-axis" aria-hidden="true"></div>
     <div class="hero-copy">
-      <h1 class="display split">Thousands of new CVEs. Which patch first?</h1>
+      <h1 class="display">Thousands of new CVEs. Which patch first?</h1>
       <p class="lede">${REAL()?"The model estimates the chance that a vulnerability enters CISA KEV within a year. Live scoring starts with NVD publication records.":"The model estimates the chance of exploitation within a year using the synthetic study."} An optimizer then spends a fixed number of patch hours where that risk is highest.</p>
       <div class="s-actions"><a class="cta" href="#/tool?s=planner">Open the planner</a>${REAL() ? `<button type="button" class="cta quiet" data-jump="s-arch">See how the model works</button>` : `<a class="cta quiet" href="#/model">See how the model works</a>`}</div>
       <dl class="hero-stats">
@@ -153,7 +167,7 @@ window.Story = (() => {
       </dl>
     </div>
     <p class="hero-caption" id="hero-caption"></p>
-    <div class="hero-legend" id="hero-legend" aria-hidden="true"><span><i class="c-cve"></i>Sample of other CVEs</span><span><i class="c-kev"></i>Later exploited</span></div>
+    <div class="hero-legend" id="hero-legend" aria-hidden="true" hidden><span><i class="c-cve"></i>Sample of other CVEs</span><span><i class="c-kev"></i>Later exploited</span></div>
   </div></section>
 
   <section class="s-abstract" aria-label="Abstract"><p id="s-abstract"></p></section>
@@ -164,7 +178,7 @@ window.Story = (() => {
   </div></section>` : "" /* the diagram is the real study's model; the synthetic one has no text encoder, stacker or live route */}
 
   <section class="s-exposure" id="s-exposure"><div class="s-exposure-stage">
-    <div class="reveal"><h2 class="display">The same CVE is worth more on an exposed host</h2>
+    <div ><h2 class="display">The same CVE is worth more on an exposed host</h2>
       <p class="lede">Before the optimizer spends an hour, each probability is multiplied by how critical the host is and how easily an attacker can reach it. Pick a tier, or drag the relief to turn it.</p>
       <ul class="s-weights">${ATLAS_TIERS.slice().reverse().map(t => `<li><span>${t.name}</span><b>× ${nf(ST.meta.weights?.[t.id], 2)}</b></li>`).join("")}</ul>
       <p class="note"><a href="#/network">Open the host risk map</a></p></div>
@@ -172,26 +186,26 @@ window.Story = (() => {
   </div></section>
 
   <section class="s-proof" id="s-results">
-    <header class="sec-head reveal"><h2 class="display">Same patch budget, more of the dangerous exposures fixed</h2>
+    <header class="sec-head"><h2 class="display">Same patch budget, more of the dangerous exposures fixed</h2>
       <p class="lede">Simulated networks running ${REAL() ? "real software and CVEs from the 2024 test year" : "software and CVEs from the synthetic study"}. Every strategy gets 20% of the patch hours. A dangerous exposure is a host running a CVE that was later ${REAL() ? "confirmed by CISA as exploited" : "labelled as exploited"}.</p></header>
-    <div class="s-figs reveal" id="s-figs"></div>
-    <div class="race reveal" id="race" role="group" aria-label="Share of dangerous exposures fixed by each strategy"></div>
-    <p class="note reveal" id="race-note"></p>
-    <div class="curve-wrap reveal"><div class="curve-head"><h3>Exploited CVEs found as you work down each ranking</h3><p>Test year · <span id="curve-n"></span></p></div>
+    <div class="s-figs" id="s-figs"></div>
+    <div class="race" id="race" role="group" aria-label="Share of dangerous exposures fixed by each strategy"></div>
+    <p class="note" id="race-note"></p>
+    <div class="curve-wrap"><div class="curve-head"><h3>Exploited CVEs found as you work down each ranking</h3><p>Test year · <span id="curve-n"></span></p></div>
       <svg class="curve" id="curve" viewBox="0 0 800 340" role="img" aria-label="Exploited CVEs found against CVEs reviewed, for our model, EPSS and CVSS"></svg><div class="curve-legend" id="curve-legend"></div></div>
   </section>
 
   <section class="s-try" id="s-try">
-    <header class="sec-head reveal"><h2 class="display">Drag the budget and every strategy re-plans</h2><p class="lede">Each change runs the planners on the server against the loaded network.</p></header>
-    <div class="console reveal"><div class="console-ctl"><label for="s-budget">Patch budget, share of total effort</label><output id="s-budget-out" for="s-budget">20%</output>
-      <input id="s-budget" type="range" min="2" max="60" step="1" value="20"><div class="ticks" aria-hidden="true"><span>2%</span><span>60%</span></div></div>
+    <header class="sec-head"><h2 class="display">Drag the budget and every strategy re-plans</h2><p class="lede">Each change runs the planners on the server against the loaded network.</p></header>
+    <div class="console"><div class="console-ctl"><label for="s-budget">Patch budget, share of total effort</label><output id="s-budget-out" for="s-budget">20%</output>
+      <input id="s-budget" type="range" min="2" max="40" step="1" value="20"><div class="ticks" aria-hidden="true"><span>2%</span><span>40%</span></div></div>
       <div class="console-out" id="try-out" aria-live="polite"></div>
       <a class="cta" id="s-open-planner" href="#/tool?s=planner">Open this budget in the planner</a></div>
   </section>
 
-  <section class="s-limits" id="s-limits"><header class="sec-head reveal"><h2 class="display">What this does not claim</h2></header><ol class="limit-list" id="limit-list"></ol></section>
+  <section class="s-limits" id="s-limits"><header class="sec-head"><h2 class="display">What this does not claim</h2></header><ol class="limit-list" id="limit-list"></ol></section>
 
-  <section class="s-more" id="s-more"><header class="sec-head reveal"><h2 class="display">Go deeper</h2></header>
+  <section class="s-more" id="s-more"><header class="sec-head"><h2 class="display">Go deeper</h2></header>
     <ul class="s-links">${MORE.map(([id, line]) => `<li><a href="#/${id}"><b>${esc(PAGES[id].nav)}</b><span>${line}</span><i aria-hidden="true">→</i></a></li>`).join("")}</ul></section>
   <footer class="s-foot"><p>The Triage Bulletin. Applied Machine Learning project, IS353IA, RV College of Engineering.</p><p class="mono" id="foot-meta"></p></footer>
 </div>`;
@@ -208,9 +222,25 @@ window.Story = (() => {
 
     mine.addEventListener("click", e => { const b = e.target.closest("[data-jump]"); if (b) jump(b.dataset.jump); });
     relief = bindAtlas($(".atlas", mine), ST.meta.weights);
+    const request=new AbortController();onPageLeave(()=>request.abort());
+    const get=(path,params={})=>api(path,params,"GET",request.signal);
+    const dataTask=get("/api/data"), healthTask=get("/api/health"), impactTask=REAL()?get("/api/impact"):Promise.resolve(null);
+    const setStat=(selector,value)=>{const el=$(selector,mine);if(here()&&el&&value!=null){el.dataset.to=value;setNumber(el);}};
+    dataTask.then(data=>{setStat("#hs-study",data.total);setStat("#hs-pos",data.positives);}).catch(()=>{});
+    healthTask.then(health=>{if(here()&&!health.live)$("#hs-live-box",mine)?.remove();else setStat("#hs-live",health.live?.cves);}).catch(()=>{});
+    const fallback=()=>{if(here()){$("#hero-legend",mine)?.remove();$("#hero-canvas",mine)?.remove();mine.classList.add("no-scene");}};
+    impactTask.then(async impact=>{
+      if(!here())return;
+      if(!impact?.series?.planner){fallback();return;}
+      const scene=await import("/story-hero.js");
+      if(!here())return;
+      hero=scene.mountHero($("#hero-canvas",mine),$("#hero-axis",mine),$("#hero-caption",mine),impact);
+      $("#hero-legend",mine).hidden=false;
+      update();
+    }).catch(fallback);
     const names = ["data", "model", "health", "compare", "impact", "strategies", "plan"];
-    const res = await Promise.allSettled([api("/api/data"), api("/api/model"), api("/api/health"), api("/api/compare"), REAL() ? api("/api/impact") : null,
-      api("/api/strategies", planQuery(20)), api("/api/plan", { strategy: "ml_ilp", ...planQuery(20) })]);
+    const res = await Promise.allSettled([dataTask,get("/api/model"),healthTask,get("/api/compare"),impactTask,
+      get("/api/strategies", planQuery(20)), get("/api/plan", { strategy: "ml_ilp", ...planQuery(20) })]);
     if (!here()) return;
     const D = Object.fromEntries(names.map((n, i) => [n, res[i].status === "fulfilled" ? res[i].value : null]));
     const failed = names.filter((n, i) => res[i].status === "rejected");
@@ -222,7 +252,7 @@ window.Story = (() => {
     D.patchRow=patches.find(r=>r.top_cve?.startsWith("CVE-2024-")&&example(r)) || patches.find(r=>r.top_cve?.startsWith("CVE-2024-")) || patches.find(example) || patches[0];
 
     const live = D.health?.live, total = D.data?.total, pos = D.data?.positives;
-    if (!live) $("#hs-live-box").remove();
+    if (!live) $("#hs-live-box")?.remove();
     [["#hs-live", live?.cves], ["#hs-study", total], ["#hs-pos", pos]].forEach(([s, v]) => { const el = $(s); if (el && v != null) { el.dataset.to = v; setNumber(el); } });
     const abstract = $("#s-abstract");
     abstract.textContent = total && pos ? `Of the ${nf(total)} CVEs in this study, ${nf(pos)} were later exploited. That is ${nf(pos / total * 100, 1)}%. A severity score alone does not say which ones, and no team has the hours to patch everything.`
@@ -236,13 +266,7 @@ window.Story = (() => {
     if (REAL()) window.Arch?.build(D,mine);
     if (!here()) return;
     update();
-    if (!D.impact?.series?.planner) { $("#hero-legend").remove(); $("#hero-canvas").remove(); mine.classList.add("no-scene"); return; }
-    try {
-      const scene = await import("/story-hero.js");
-      if (!here()) return;
-      hero = scene.mountHero($("#hero-canvas"), $("#hero-axis"), $("#hero-caption"), D.impact);
-      update();
-    } catch (e) { console.warn("Hero scene unavailable:", e.message); $("#hero-legend")?.remove(); mine.classList.add("no-scene"); }
+
   }
   new MutationObserver(() => { hero?.theme(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   return { render, leave, jump, clamp };

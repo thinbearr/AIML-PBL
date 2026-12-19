@@ -27,6 +27,7 @@ function niceMax(v) {
 function bindMark(mark, description) {
   mark.classList.add("figure-mark");
   mark.setAttribute("tabindex", "0");
+  mark.setAttribute("role","img");
   mark.setAttribute("aria-label", description);
   function inspect(event) {
     const rect = mark.getBoundingClientRect();
@@ -69,7 +70,7 @@ function dataTable(host, headings, rows) {
   const populate = () => {
     if (!details.open || details.childElementCount > 1) return;
     const wrap = document.createElement("div");
-    wrap.className = "tw";
+    wrap.className = "tw";wrap.tabIndex=0;wrap.setAttribute("role","region");wrap.setAttribute("aria-label","Chart data table");
     wrap.innerHTML = `<table><thead><tr>${headings.map(h => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>
       <tbody>${rows().map(row => `<tr>${row.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     details.append(wrap);
@@ -222,7 +223,7 @@ function BarChart(host, o) {
     const width = pos(r.value);
     const bar = S("rect",{x:0,y:0,width,height:17,fill,class:host.dataset.drawn?"":"ink-bar"},svg);
     const previous = previousWidths?.get(r.label);
-    if (previous && previous !== width && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (previous && previous !== width && bar.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const from = parseFloat(previous), to = parseFloat(width);
       if (to > 0) bar.animate([{transform:`scaleX(${from/to})`},{transform:"scaleX(1)"}], {duration:350, easing:"cubic-bezier(.2,.8,.2,1)"});
       else { bar.setAttribute("width",previous); const a = bar.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)"}],{duration:350,fill:"forwards"}); a.onfinish=()=>{bar.setAttribute("width",width);a.cancel()}; }
