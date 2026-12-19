@@ -11,24 +11,16 @@ window.Story = (() => {
   const NOTE = { random: "blind picks", cvss_sorted: "today's common practice", epss_sorted: "public predictor, no optimizer", epss_ilp: "fair baseline: same optimizer",
     ml_greedy: "our model, benefit ÷ cost", ml_ilp: "our model, exact optimum", ml_nsga2: "our model, genetic search" };
   const ORDER = ["random", "cvss_sorted", "epss_sorted", "epss_ilp", "ml_greedy", "ml_ilp", "ml_nsga2"];
-  let root = null, io = null, hero = null, relief = null, words = [], queued = false;
+  let root = null, hero = null, relief = null, queued = false, heroFrame = 0;
 
   /* ---------- helpers ---------- */
-  function splitHeadline(el) {
-    const text = el.textContent;
-    el.setAttribute("aria-label", text);
-    el.innerHTML = text.split(/\s+/).map((w, i) => `<span class="w" aria-hidden="true"><span style="--wi:${i}">${esc(w)}</span></span>`).join(" ");
-  }
-  function countUp(el) {
-    if (el.dataset.done) return; el.dataset.done = 1;
+  function setNumber(el) {
+    if (el.dataset.done) return;
+    el.dataset.done = 1;
     const to = +el.dataset.to, d = +(el.dataset.d || 0), suf = el.dataset.suf || "";
-    if (!Number.isFinite(to)) return;
-    if (Motion.reduced()) { el.textContent = nf(to, d) + suf; return; }
-    const t0 = performance.now();
-    const tick = t => { const k = clamp((t - t0) / 600), e = 1 - Math.pow(1 - k, 4); el.textContent = nf(to * e, d) + suf; if (k < 1) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
+    if (Number.isFinite(to)) el.textContent = nf(to,d)+suf;
   }
-  const num = (v, d = 0, suf = "") => `<span data-to="${v}" data-d="${d}" data-suf="${suf}">${nf(0, d)}${suf}</span>`;
+  const num = (v,d=0,suf="") => `<span>${nf(v,d)}${suf}</span>`;
   const pageTop = el => el.getBoundingClientRect().top + scrollY;
   const jump = id => { const el = $("#" + id); if (el) scrollTo({ top: pageTop(el), behavior: Motion.reduced() ? "auto" : "smooth" }); };
 
@@ -36,18 +28,21 @@ window.Story = (() => {
   function update() {
     queued = false;
     if (!root?.isConnected) return;
-    const vh = innerHeight, box = $("#s-hero", root), r = box.getBoundingClientRect(), hp = clamp(-r.top / Math.max(1, r.height - vh));
-    box.style.setProperty("--hp", hp.toFixed(3));
-    if (r.bottom > 0) hero?.update(hp);
-    window.Arch?.update();
-    const tops = words.map(w => w.getBoundingClientRect().top);
-    words.forEach((w, i) => w.classList.toggle("lit", tops[i] < vh * .62));
-    const ex = $("#s-exposure", root)?.getBoundingClientRect();
-    if (ex && relief && ex.top < vh && ex.bottom > 0) relief.turn(clamp((vh - ex.top) / (vh + ex.height)));
+    if(document.hidden) return;
+    const vh=innerHeight,box=$("#s-hero",root),r=box.getBoundingClientRect();
+    const ex=$("#s-exposure",root)?.getBoundingClientRect();
+    const hp=Motion.reduced()?1:clamp(-r.top/Math.max(1,r.height-vh));
+    if(r.bottom>0&&r.top<vh){
+      box.style.setProperty("--hp",hp.toFixed(3));
+      $(".hero-copy",box).inert=!Motion.reduced()&&hp>.65;
+      hero?.update(hp);
+    }
+    if(ex&&relief&&ex.top<vh&&ex.bottom>0)relief.turn(clamp((vh-ex.top)/(vh+ex.height)));
   }
-  const queue = () => { if (root && !queued) { queued = true; requestAnimationFrame(update); } };
-  addEventListener("scroll", queue, { passive: true });
-  addEventListener("resize", () => { hero?.resize(); queue(); });
+  const queue=()=>{if(root&&!queued){queued=true;heroFrame=requestAnimationFrame(update);}};
+  addEventListener("scroll",queue,{passive:true});
+  addEventListener("resize",()=>{hero?.resize();queue();});
+  document.addEventListener("visibilitychange",queue);
 
   /* ---------- results: figures, race, discovery curve ---------- */
   function renderResults(D) {
@@ -111,14 +106,14 @@ window.Story = (() => {
     let timer, seq = 0;
     input.oninput = () => {
       $("#s-budget-out").textContent = `${input.value}%`;
-      clearTimeout(timer); timer = setTimeout(async () => {
-        const mine = ++seq; out.classList.add("busy");
+      const mine=++seq;clearTimeout(timer); timer = setTimeout(async () => {
+        if(!out.isConnected||mine!==seq)return;out.classList.add("busy");
         try { const list = await api("/api/strategies", planQuery(input.value)); if (mine === seq && out.isConnected) draw(list); }
         catch (e) { if (mine === seq && out.isConnected) { $(".try-err", out)?.remove(); out.insertAdjacentHTML("beforeend", `<p class="meta try-err">Could not re-plan: ${esc(e.message)}</p>`); } }
         finally { if (mine === seq) out.classList.remove("busy"); }
       }, 260);
     };
-    $("#s-open-planner").onclick = () => { ST.pct = +input.value; ST.plan = null; ST.strategies = null; };   // carry the chosen budget into the planner
+    $("#s-open-planner").onclick = () => { ST.pct = Math.min(40,Math.max(5,+input.value)); ST.plan = null; ST.strategies = null; $("#s-open-planner").href=plannerLink("tool",{s:"planner"}); };   // carry the chosen budget into the planner
   }
 
   function renderLimits(D) {
@@ -149,7 +144,7 @@ window.Story = (() => {
     <canvas id="hero-canvas" aria-hidden="true"></canvas><div class="hero-axis" id="hero-axis" aria-hidden="true"></div>
     <div class="hero-copy">
       <h1 class="display split">Thousands of new CVEs. Which patch first?</h1>
-      <p class="lede">A model reads each vulnerability on the day NVD publishes it and estimates the chance attackers exploit it within a year. An optimizer then spends a fixed number of patch hours where that risk is highest.</p>
+      <p class="lede">${REAL()?"The model estimates the chance that a vulnerability enters CISA KEV within a year. Live scoring starts with NVD publication records.":"The model estimates the chance of exploitation within a year using the synthetic study."} An optimizer then spends a fixed number of patch hours where that risk is highest.</p>
       <div class="s-actions"><a class="cta" href="#/tool?s=planner">Open the planner</a>${REAL() ? `<button type="button" class="cta quiet" data-jump="s-arch">See how the model works</button>` : `<a class="cta quiet" href="#/model">See how the model works</a>`}</div>
       <dl class="hero-stats">
         <div id="hs-live-box"><dt>CVEs scored live</dt><dd id="hs-live">–</dd></div>
@@ -158,14 +153,14 @@ window.Story = (() => {
       </dl>
     </div>
     <p class="hero-caption" id="hero-caption"></p>
-    <div class="hero-legend" id="hero-legend" aria-hidden="true"><span><i class="c-cve"></i>A CVE from the test year</span><span><i class="c-kev"></i>Later exploited</span></div>
+    <div class="hero-legend" id="hero-legend" aria-hidden="true"><span><i class="c-cve"></i>Sample of other CVEs</span><span><i class="c-kev"></i>Later exploited</span></div>
   </div></section>
 
   <section class="s-abstract" aria-label="Abstract"><p id="s-abstract"></p></section>
 
   ${REAL() ? `<section class="arch" id="s-arch" aria-label="The model architecture, step by step"><div class="arch-stage">
-    <div class="arch-left"><div class="arch-copy" id="arch-copy" aria-live="polite"></div><nav class="arch-index" id="arch-index" aria-label="Architecture steps"></nav></div>
-    <div class="arch-view"><svg id="arch-svg" viewBox="-80 -170 4180 1340" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Model architecture: CVE record, featurizer, CySecBERT text encoder, candidate models, XGBoost, EPSS stacker, patch planner and the live route"></svg></div>
+    <header class="arch-heading"><h2 class="display">From a CVE to a patch decision</h2><p class="lede">Follow the record and its probability through the study and the current inventory.</p></header>
+    <div class="arch-grid"><nav class="arch-index" id="arch-index" aria-label="Architecture steps"></nav><div class="arch-copy" id="arch-copy"><p role="status">Loading the trace…</p></div></div>
   </div></section>` : "" /* the diagram is the real study's model; the synthetic one has no text encoder, stacker or live route */}
 
   <section class="s-exposure" id="s-exposure"><div class="s-exposure-stage">
@@ -202,52 +197,43 @@ window.Story = (() => {
 </div>`;
 
   function leave() {
-    io?.disconnect(); hero?.dispose(); window.Arch?.reset();
-    io = hero = relief = root = null; words = [];
+    hero?.dispose(); window.Arch?.reset(); relief?.dispose?.(); cancelAnimationFrame(heroFrame);queued=false;
+    hero = relief = root = null;
   }
 
   async function render(view, token) {
     leave();
     view.innerHTML = html();
     const mine = root = $(".story", view), here = () => mine === root && mine.isConnected && token === _routeToken;
-    $$(".split", mine).forEach(splitHeadline);
+
     mine.addEventListener("click", e => { const b = e.target.closest("[data-jump]"); if (b) jump(b.dataset.jump); });
     relief = bindAtlas($(".atlas", mine), ST.meta.weights);
-    io = new IntersectionObserver(es => es.forEach(e => {
-      if (!e.isIntersecting) return;
-      e.target.classList.add("in"); io?.unobserve(e.target);
-      $$("[data-to]", e.target).forEach(countUp);
-      $$("[data-w]", e.target).forEach(i => i.style.width = i.dataset.w + "%");
-    }), { threshold: .15 });
-    requestAnimationFrame(() => $$(".s-hero .split", mine).forEach(el => el.classList.add("in")));
-
-    $$(".sec-head.reveal, .s-exposure .reveal", mine).forEach(el => io.observe(el));   // headings do not wait for the planners
-
-    const names = ["data", "model", "health", "compare", "impact", "strategies", "plan", "randomPlan"];
+    const names = ["data", "model", "health", "compare", "impact", "strategies", "plan"];
     const res = await Promise.allSettled([api("/api/data"), api("/api/model"), api("/api/health"), api("/api/compare"), REAL() ? api("/api/impact") : null,
-      api("/api/strategies", planQuery(20)), api("/api/plan", { strategy: "ml_ilp", ...planQuery(20) }), api("/api/plan", { strategy: "random", ...planQuery(20) })]);
+      api("/api/strategies", planQuery(20)), api("/api/plan", { strategy: "ml_ilp", ...planQuery(20) })]);
     if (!here()) return;
     const D = Object.fromEntries(names.map((n, i) => [n, res[i].status === "fulfilled" ? res[i].value : null]));
     const failed = names.filter((n, i) => res[i].status === "rejected");
     D.meta = ST.meta;
     // an example patch that reads well: several CVEs and a combined chance that is neither tiny nor saturated
     const w = ST.meta.weights || {}, chance = r => r.benefit / (r.criticality * (w[r.exposure] || 1));
-    D.patchRow = (D.plan?.plan || []).find(r => r.n_cves >= 4 && r.n_cves <= 80 && chance(r) > .25 && chance(r) < .92) || D.plan?.plan?.[0];
+    const patches=D.plan?.plan || [];
+    const example=r=>r.n_cves>=4&&r.n_cves<=80&&chance(r)>.25&&chance(r)<.92;
+    D.patchRow=patches.find(r=>r.top_cve?.startsWith("CVE-2024-")&&example(r)) || patches.find(r=>r.top_cve?.startsWith("CVE-2024-")) || patches.find(example) || patches[0];
 
     const live = D.health?.live, total = D.data?.total, pos = D.data?.positives;
     if (!live) $("#hs-live-box").remove();
-    [["#hs-live", live?.cves], ["#hs-study", total], ["#hs-pos", pos]].forEach(([s, v]) => { const el = $(s); if (el && v != null) { el.dataset.to = v; countUp(el); } });
+    [["#hs-live", live?.cves], ["#hs-study", total], ["#hs-pos", pos]].forEach(([s, v]) => { const el = $(s); if (el && v != null) { el.dataset.to = v; setNumber(el); } });
     const abstract = $("#s-abstract");
     abstract.textContent = total && pos ? `Of the ${nf(total)} CVEs in this study, ${nf(pos)} were later exploited. That is ${nf(pos / total * 100, 1)}%. A severity score alone does not say which ones, and no team has the hours to patch everything.`
       : "Few published CVEs are ever exploited. A severity score alone does not say which ones, and no team has the hours to patch everything.";
-    words = Motion.splitWords(abstract, "lw");
-    if (Motion.reduced()) { words.forEach(x => x.classList.add("lit")); words = []; }
+
 
     renderResults(D); renderTry(D); renderLimits(D);
     $("#foot-meta").textContent = [ST.meta.model?.data, ST.meta.model?.sources?.kev?.catalog_version && `KEV ${ST.meta.model.sources.kev.catalog_version}`,
       live?.model_sha256 && `model ${live.model_sha256.slice(0, 12)}`, failed.length && `unavailable: ${failed.join(", ")}`].filter(Boolean).join(" · ");
-    $$(".reveal:not(.in)", mine).forEach(el => io.observe(el));
-    if (REAL()) await window.Arch?.build(D);
+    $$("[data-w]",mine).forEach(i=>i.style.width=i.dataset.w+"%");
+    if (REAL()) window.Arch?.build(D,mine);
     if (!here()) return;
     update();
     if (!D.impact?.series?.planner) { $("#hero-legend").remove(); $("#hero-canvas").remove(); mine.classList.add("no-scene"); return; }
