@@ -127,3 +127,50 @@ a.pill:hover{text-decoration:underline;text-underline-offset:3px}
 .fig-scale.ticked .tk.l{transform:none}
 .fig-scale.ticked .tk.r{transform:translateX(-100%)}
 .fig-scale.ticked .tk i{display:none}
+
+/* ---------------------------------------------------------------- phones */
+@media (max-width:680px){
+  /* Two figures per row instead of one full-screen tile each; a hero figure keeps the full width. */
+  .figs,.figs.tight{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .figs>.fig.hero,.figs>.fig:only-child{grid-column:1/-1}
+  .fig{padding:11px 12px 12px}
+  .fig-label{font-size:13.5px}
+  .fig-value{font-size:26px}
+  .fig.hero .fig-value{font-size:36px}
+  .fig.muted .fig-value{font-size:19px}
+  .fig-delta{font-size:12.5px}
+  .fig-sub,.fig-scale{font-size:11px}
+  .fig-head{font-size:11px}
+  /* Wide tables scroll inside their card instead of being cut off. */
+  .card>table,.card>div>table{display:block;max-width:100%;overflow-x:auto}
+}
+/* field.css hides the data pill on small screens; keep it as a health dot that still opens the status page. */
+@media (max-width:540px){
+  .top #datapill.syn{display:inline-flex!important;padding:6px;min-width:24px;justify-content:center}
+  .top #datapill #datapill-t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .top #datapill .pill-dot{width:10px;height:10px}
+}
+/* Phones: the chapter strip gets its own scrollable row instead of shrinking to a sliver between the part switch and More. */
+@media (max-width:540px){
+  .navtrack{flex-wrap:wrap;row-gap:0}
+  .navtrack>.partswitch{flex:1 1 auto;border-right:0;margin-right:0}
+  .navtrack>.navscroll{order:3;flex:1 0 100%;border-top:1px solid var(--line)}
+}
+/* Phones: rows of the shared sortable tables become small cards (label on the left, value on the right) so no column
+   is pushed off screen; the header stays as a row of sort buttons that scrolls sideways. */
+@media (max-width:540px){
+  .tw.stack{overflow:visible;max-height:none;border:0}
+  .tw.stack table,.tw.stack tbody{display:block;width:100%}
+  .tw.stack thead{display:block;position:static}
+  .tw.stack thead tr{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-bottom:6px;border-bottom:1px solid var(--line2)}
+  .tw.stack th{flex:none;border:0;padding:0;position:static;background:none}
+  .tw.stack th .sort-btn{border:1px solid var(--line2);border-radius:99px;padding:4px 10px;white-space:nowrap}
+  .tw.stack th.sorted .sort-btn{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .tw.stack tbody tr{display:block;padding:9px 2px;border-bottom:1px solid var(--line)}
+  .tw.stack td{display:flex;justify-content:flex-end;align-items:baseline;flex-wrap:wrap;gap:2px 6px;padding:2px 0;border:0;text-align:right}
+  .tw.stack td::before{content:attr(data-l);flex:none;margin-right:auto;padding-right:14px;font:500 12px/1.4 var(--sans);color:var(--mut);text-align:left}
+  .tw.stack td br{display:none}
+  .tw.stack td[colspan]{justify-content:flex-start}
+}
+/* A highlighted bar keeps its series colour on the bar; its label and value stay in text ink (bold) so they pass 4.5:1. */
+.hb.hi .nm,.hb.hi .vv{color:var(--ink);font-weight:700}

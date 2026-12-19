@@ -39,7 +39,7 @@ PAGES.impact.render = async (v, token) => {
     <section class="card mt"><h3>3 · Better ranking becomes better patching</h3><p class="sub">Share of exposures to later-exploited CVEs that each plan patches, mean over ${cmp.n_inventories} simulated networks, at three patch-hour budgets.</p><div id="i-cov"></div>
       <p class="caption">${strategies.map(s => ({ cvss_sorted: "C = CVSS-sorted (today's practice)", epss_ilp: "P = EPSS + the same optimiser (no model)", ml_ilp: "I = our model + the same optimiser" }[s])).join(" · ")}</p></section>
     <section class="card mt"><h3>Metrics side by side</h3>
-      <table class="tbl"><thead><tr><th>Metric (2024 test year)</th><th class="num">Our model</th><th class="num">EPSS alone</th><th class="num">CVSS alone</th></tr></thead><tbody>
+      <div class="tw"><table class="tbl"><thead><tr><th>Metric (2024 test year)</th><th class="num">Our model</th><th class="num">EPSS alone</th><th class="num">CVSS alone</th></tr></thead><tbody>
       <tr><td>PR-AUC (higher is better)</td><td class="num"><b>${nf(P.pr_auc, 3)}</b></td><td class="num">${nf(E.pr_auc, 3)}</td><td class="num">${nf(C.pr_auc, 3)}</td></tr>
       <tr><td>Exploited CVEs in the top 100</td><td class="num"><b>${found("planner", 100)}</b></td><td class="num">${found("epss", 100)}</td><td class="num">${found("cvss", 100)}</td></tr>
       <tr><td>Exploited CVEs in the top 500</td><td class="num"><b>${found("planner", 500)}</b></td><td class="num">${found("epss", 500)}</td><td class="num">${found("cvss", 500)}</td></tr>
@@ -47,7 +47,7 @@ PAGES.impact.render = async (v, token) => {
       <tr><td>Exposures patched at 10% budget (same optimiser)</td><td class="num"><b>${nf(ex("ml_ilp", 0.1).coverage_mean, 1)}%</b></td><td class="num">${nf(ex("epss_ilp", 0.1).coverage_mean, 1)}%</td><td class="num">${nf(ex("cvss_sorted", 0.1).coverage_mean, 1)}% (sorted)</td></tr>
       <tr><td>Exposures patched at 20% budget (same optimiser)</td><td class="num"><b>${nf(ex("ml_ilp", 0.2).coverage_mean, 1)}%</b></td><td class="num">${nf(ex("epss_ilp", 0.2).coverage_mean, 1)}%</td><td class="num">${nf(ex("cvss_sorted", 0.2).coverage_mean, 1)}% (sorted)</td></tr>
       <tr><td>Exposures patched at 30% budget (same optimiser)</td><td class="num"><b>${nf(ex("ml_ilp", 0.3).coverage_mean, 1)}%</b></td><td class="num">${nf(ex("epss_ilp", 0.3).coverage_mean, 1)}%</td><td class="num">${nf(ex("cvss_sorted", 0.3).coverage_mean, 1)}% (sorted)</td></tr>
-      </tbody></table>
+      </tbody></table></div>
       <p class="caption">Gain of the model over EPSS inside the same optimiser: ${sgn(gain(0.1))} points at 10%, ${sgn(gain(0.2))} at 20%, ${sgn(gain(0.3))} at 30%.</p></section>
     <section class="card mt"><h3>Why it ranks better</h3><ol class="plain">
       <li><b>It reads the CVE itself.</b> A gradient-boosted model (XGBoost) learns from the attack vector, privileges needed, weakness type, vendor, references and description wording, which CVSS ignores.</li>
