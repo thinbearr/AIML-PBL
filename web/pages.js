@@ -89,6 +89,7 @@ PAGES.pipeline.render = v => {
   }
   layoutStages();
   traceCve(svg.closest(".card"), svg);
+  const strip = document.createElement("section"); strip.className = "strip-sec"; v.append(strip); Ambient.strip(strip);
 };
 
 /* ============================== 3. DATA & LABELS ============================== */

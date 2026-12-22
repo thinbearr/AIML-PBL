@@ -611,6 +611,8 @@ along the hour budget with a draggable limit, Optimizers starts a run by itself,
 
 Effects follow the reader: a spotlight finds the exploited CVEs in a field of dots, nearby CVEs on the globe link up under the pointer, the limits
 scroll sideways, and buttons, cards and the menu respond to the mouse. They use the theme's colours and stop with reduced motion.
+The opening headline, glass cards, floating patches, page ring and picture strip move on their own; "Pause animations" in the More menu stops
+them and is remembered. The gallery pictures are screenshots made by `scripts/build_previews.py`.
 
 The planner stores the budget, strategy, downtime and toggles in the URL fragment. Reload, Back and Forward restore
 the settings. Print plan prints the complete current patch list with settings, totals and generation date. The first use of

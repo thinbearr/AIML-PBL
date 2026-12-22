@@ -141,7 +141,7 @@ window.Effects = (() => {
     if (hits.length < 5) { host.remove(); return; }
     const items = tab => hits.map(r => `<li><a href="#/model?cve=${esc(r.cve_id)}"${tab ? "" : ' tabindex="-1"'}><b>${esc(r.cve_id)}</b> ${esc(r.product)} <em>${nf(r.p_exploit * 100, 1)}%</em></a></li>`).join("");
     host.innerHTML = `<p>Exploited CVEs our model scored highest</p><div class="mq-view"><ul class="mq-row" style="--s:${hits.length * 5}s"><li><ul>${items(true)}</ul></li><li aria-hidden="true"><ul>${items(false)}</ul></li></ul></div>
-      <button type="button" class="iconbtn" aria-label="Pause the list" aria-pressed="false"><i></i></button>`;
+      <button type="button" class="iconbtn" aria-label="Pause the list" aria-pressed="false">${playIcon}</button>`;
     const button = $("button", host);
     button.onclick = () => { const stop = host.classList.toggle("paused"); button.setAttribute("aria-pressed", stop); button.setAttribute("aria-label", stop ? "Play the list" : "Pause the list"); };
     const io = new IntersectionObserver(es => host.classList.toggle("away", !es.at(-1).isIntersecting)); io.observe(host); onPageLeave(() => io.disconnect());

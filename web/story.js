@@ -239,6 +239,7 @@ window.Story = (() => {
   <section class="s-limits" id="s-limits"><div class="lim-stage"><header class="sec-head reveal"><h2 class="display">What this does not claim</h2></header><ol class="limit-list" id="limit-list"></ol></div></section>
 
   <section class="s-more" id="s-more"><header class="sec-head reveal"><h2 class="display">Go deeper</h2></header>
+    <div class="ring-sec" id="s-ring"></div>
     <ul class="s-links">${MORE.map(([id, line]) => `<li><a href="#/${id}"><b>${esc(PAGES[id].nav)}</b><span>${line}</span><i aria-hidden="true">→</i></a></li>`).join("")}</ul></section>
   <footer class="s-foot"><p>The Triage Bulletin. Applied Machine Learning project, IS353IA, RV College of Engineering.</p><p class="mono" id="foot-meta"></p></footer>
 </div>`;
@@ -254,6 +255,7 @@ window.Story = (() => {
     const mine = root = $(".story", view), here = () => mine === root && mine.isConnected && token === _routeToken;
     $$(".sec-head h2.display,.s-exposure h2.display", mine).forEach(h => { h.innerHTML = `<span>${h.innerHTML}</span>`; h.classList.add("split"); });
     $$(".split", mine).forEach(splitHeadline);
+    Ambient.hero(mine);
     mine.addEventListener("click", e => { const b = e.target.closest("[data-jump]"); if (b) jump(b.dataset.jump); });
     relief = bindAtlas($(".atlas", mine), ST.meta.weights);
     const seen = io = new IntersectionObserver(es => es.forEach(e => {
@@ -304,7 +306,7 @@ window.Story = (() => {
     words = Motion.reduced() ? [] : Motion.splitWords(abstract, "lw");
 
     renderResults(D); renderTry(D); renderLimits(D);
-    Effects.marquee($("#s-marquee"), D.data?.sample || []); Effects.spotlight($("#s-rare"), total || 0, pos || 0); Effects.attach(mine);
+    Effects.marquee($("#s-marquee"), D.data?.sample || []); Effects.spotlight($("#s-rare"), total || 0, pos || 0); Effects.attach(mine); Ambient.story(mine, D);
     $("#foot-meta").textContent = [ST.meta.model?.data, ST.meta.model?.sources?.kev?.catalog_version && `KEV ${ST.meta.model.sources.kev.catalog_version}`,
       live?.model_sha256 && `model ${live.model_sha256.slice(0, 12)}`, failed.length && `unavailable: ${failed.join(", ")}`].filter(Boolean).join(" · ");
     $$("[data-w]",mine).forEach(i=>i.style.width=i.dataset.w+"%");

@@ -231,7 +231,7 @@ PAGES.pareto.render = async v => {
     <button class="btn amb" id="o-run" style="width:100%;justify-content:center;margin-top:10px">${ic("play", 13)} Run NSGA-II</button><div id="o-status" class="small mut" style="margin-top:10px"></div></div>
     <div class="card mt flat"><h3>How NSGA-II works here</h3><p class="small">The purple curve is the Pareto front: plans that no other plan beats on both hours and risk.</p><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0"><li>A chromosome is a yes/no vector over all candidate patches.</li><li>Two objectives: maximise risk removed, minimise effort.</li><li>Constraints (budget, downtime, dependencies) are enforced by repair + constraint-domination.</li><li>Selection by rank and crowding keeps the front spread out.</li></ol></div></aside>
     <div><div class="card"><div class="head"><div class="grow"><h3>Pareto front: effort vs modelled risk removed</h3><div class="sub" id="o-sub">Evolving a first front on the current network…</div></div></div><div id="o-chart"></div>
-    <div class="fx-player" id="o-player" hidden><button type="button" class="iconbtn" id="o-play" aria-label="Pause replay">❚❚</button><input type="range" id="o-scrub" min="0" max="0" value="0" aria-label="Generation shown"><output id="o-gen-out" for="o-scrub"></output></div></div>
+    <div class="fx-player" id="o-player" hidden><button type="button" class="iconbtn" id="o-play" aria-label="Pause replay">${playIcon}</button><input type="range" id="o-scrub" min="0" max="0" value="0" aria-label="Generation shown"><output id="o-gen-out" for="o-scrub"></output></div></div>
     <div class="mt" id="o-kpis"></div></div></div>`;
   let ext = false;
   const upd = id => { $(`#${id}`).oninput = () => { const m = { "o-pct": "o-pct-v", "o-pop": "o-pop-v", "o-gen": "o-gen-v" }; $("#" + m[id]).textContent = id === "o-pct" ? budgetPercent(+$("#" + id).value) : $("#" + id).value; }; };
@@ -243,7 +243,7 @@ PAGES.pareto.render = async v => {
   let paretoRequest;
   onPageLeave(()=>{clearTimeout(replay?.timer);paretoRequest?.abort();});   // generation player for the latest run: play/pause plus a scrubber over the saved snapshots
   $("#o-run").onclick = async () => {
-    const pct = +$("#o-pct").value, btn = $("#o-run"); btn.disabled = true; btn.textContent = "Evolving…"; $("#o-status").textContent = "Running NSGA-II on the server…";
+    const pct = +$("#o-pct").value, btn = $("#o-run"); btn.disabled = true; btn.textContent = "Evolving…"; $("#o-chart").closest(".card").classList.add("working"); $("#o-status").textContent = "Running NSGA-II on the server…";
     clearTimeout(replay?.timer); replay = null;
     try {
       paretoRequest=new AbortController();
@@ -252,6 +252,7 @@ PAGES.pareto.render = async v => {
       const d = ST.pareto?.key === key ? ST.pareto.d : await api("/api/pareto", ask, "GET", paretoRequest.signal);
       ST.pareto = { key, d };
       if (!btn.isConnected) return;
+      $("#o-chart").closest(".card").classList.remove("working");
       const n = d.snapshots.length, total = d.total, player = $("#o-player"), scrub = $("#o-scrub"), playBtn = $("#o-play");
       const run = replay = { timer: 0, playing: false, finished: false };
       const draw = i => { const s = d.snapshots[i], last = i === n - 1;
@@ -262,7 +263,7 @@ PAGES.pareto.render = async v => {
         $("#o-sub").textContent = `Generation ${s.gen} of ${d.gens} · ${s.risk.length} non-dominated solutions`;
         scrub.value = i; $("#o-gen-out").textContent = `Gen ${s.gen} / ${d.gens}`; scrub.setAttribute("aria-valuetext", `Generation ${s.gen} of ${d.gens}`);
         if (last && !run.finished) { run.finished = true; finish(); } };
-      const setPlaying = on => { run.playing = on; playBtn.textContent = on ? "❚❚" : "▶"; playBtn.setAttribute("aria-label", on ? "Pause replay" : "Play replay"); if (!on) clearTimeout(run.timer); };
+      const setPlaying = on => { run.playing = on; playBtn.setAttribute("aria-label", on ? "Pause replay" : "Play replay"); if (!on) clearTimeout(run.timer); };
       let i = matchMedia("(prefers-reduced-motion: reduce)").matches ? n - 1 : 0;
       const step = () => { if (!btn.isConnected || replay !== run || !run.playing) return; draw(i); if (i < n - 1) { i++; run.timer = setTimeout(step, 70); } else setPlaying(false); };
       scrub.max = n - 1; player.hidden = false;
@@ -278,7 +279,7 @@ PAGES.pareto.render = async v => {
         $("#o-status").textContent = (ext ? "Attack-path objective: ILP's linear plan is no longer optimal, so NSGA-II can exceed it." : "Done.") + " Drag the generation slider to replay the search."; btn.disabled = false; btn.innerHTML = `${ic("play", 13)} Run again`;
         window.FX?.stamp($("#o-chart").closest(".card"), d.gap_pct < 0 ? "Beats ILP" : `Gap ${gap}`, d.gap_pct < 0 ? "good" : "ink"); };
       if (Motion.reduced()) {draw(n-1);setPlaying(false);} else {setPlaying(true);step();}
-    } catch (e) { if(btn.isConnected && e.name!=="AbortError"){toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II";} }
+    } catch (e) { if(btn.isConnected && e.name!=="AbortError"){$("#o-chart").closest(".card").classList.remove("working");toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II";} }
   };
   $("#o-run").click();   // the page opens on a front that evolves, not on empty axes
 };

@@ -282,7 +282,7 @@ function buildShell() {
   const link = p => `<a class="pnav" data-page="${p.id}" href="${pageHref(p)}">${p.short || p.nav}</a>`;
   $("#top").innerHTML = `<a class="wordmark" href="#/intro" title="Back to the overview">${bulletinMark}The Triage Bulletin</a>
     <nav class="strip primary" aria-label="Pages">${NAV.filter(p => !p.hidden && (p.part === "about" || p.virtual)).map(link).join("")}</nav>
-    <details class="morenav"><summary class="pnav">More</summary><div class="dd">${NAV.filter(p => p.hidden).map(link).join("")}<button class="pnav glossary-link" type="button">Glossary</button></div></details>
+    <details class="morenav"><summary class="pnav">More</summary><div class="dd">${NAV.filter(p => p.hidden).map(link).join("")}<button class="pnav glossary-link" type="button">Glossary</button><button class="pnav glossary-link loops-link" type="button"></button></div></details>
     <span class="grow"></span>
     <div class="tools"><button type="button" class="pill fx-search" aria-label="Search pages, hosts and CVEs" aria-keyshortcuts="Control+K">${ic("search", 18)}<span>Search</span><kbd>${/Mac|iPhone/.test(navigator.platform) ? "⌘" : "Ctrl"} K</kbd></button>
       <button type="button" class="pill" id="invpill" title="Generate a new network inventory"></button>
@@ -292,6 +292,7 @@ function buildShell() {
   setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   $(".fx-search").onclick = () => window.FX?.openPalette();
   $(".glossary-link").onclick = () => { $(".morenav").open = false; $(".morenav > summary").focus(); openGlossary(); };
+  Ambient.bindSwitch($(".loops-link"));
   document.addEventListener("click", e => {
     const more = $(".morenav"); if (more?.open && !more.contains(e.target)) more.open = false;
     // a link to the page you are already on changes no hash, so take the reader back to its top

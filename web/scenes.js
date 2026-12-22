@@ -71,7 +71,7 @@ window.Scenes = (() => {
     host.innerHTML = `<form class="sb-ask"><label for="sb-id">Take any CVE apart</label><div class="sb-field"><input type="text" id="sb-id" placeholder="CVE-2024-3400" spellcheck="false" autocomplete="off"><button class="btn">Show its score</button></div>
         <div class="sb-ex">${examples.map(e => `<button type="button" class="chip" data-id="${esc(e.id)}"><b>${esc(e.id)}</b> ${esc(e.why)}</button>`).join("")}</div><p class="sb-msg" role="status"></p></form>
       <div class="sb-out" aria-live="polite"></div>`;
-    const input = $("#sb-id", host), out = $(".sb-out", host), msg = $(".sb-msg", host);
+    const input = $("#sb-id", host), out = $(".sb-out", host), msg = $(".sb-msg", host), field = $(".sb-field", host);
     let ticket = 0, request, stops = [], timers = [];
     const halt = () => { stops.forEach(f => f()); timers.forEach(clearTimeout); stops = []; timers = []; };
     onPageLeave(() => { ++ticket; request?.abort(); halt(); });
@@ -82,12 +82,12 @@ window.Scenes = (() => {
       id = id.trim().toUpperCase(); input.value = id;
       $$(".chip", host).forEach(b => press(b, b.dataset.id === id));
       if (!/^CVE-\d{4}-\d{4,}$/.test(id)) { msg.textContent = "Type a full CVE id, for example CVE-2024-3400."; return; }
-      msg.textContent = "Reading the record…";
+      msg.textContent = "Reading the record…"; field.classList.add("working");
       let c;
       try { c = await api("/api/cve", { id, inventory_id: ST.meta.inventory_id }, "GET", request.signal); }
-      catch (e) { if (mine === ticket && e.name !== "AbortError") msg.textContent = `No score for ${id}. ${e.message}`; return; }
+      catch (e) { if (mine === ticket) field.classList.remove("working"); if (mine === ticket && e.name !== "AbortError") msg.textContent = `No score for ${id}. ${e.message}`; return; }
       if (mine !== ticket || !out.isConnected) return;
-      msg.textContent = ""; halt(); draw(c);
+      field.classList.remove("working"); msg.textContent = ""; halt(); draw(c);
     }
     function draw(c) {
       const adds = Boolean(c.shap), hint = detail(c), base = adds ? c.shap.baseline : 0, list = (adds ? c.shap : c).contrib;

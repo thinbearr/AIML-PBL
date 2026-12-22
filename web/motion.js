@@ -31,9 +31,15 @@ window.Motion = (() => {
     current = id;
     if (first || same || reduced() || !view.animate) return;
     // A cover slides off the new page. The page itself stays still: moving it makes the browser draw its whole height at once.
-    document.querySelector(".turn")?.remove();
-    const cover = document.createElement("div"); cover.className = "turn" + (back ? " back" : ""); cover.setAttribute("aria-hidden", "true"); document.body.append(cover);
-    cover.animate([{ transform: "none" }, { transform: `translateX(${back ? -101 : 101}%)` }], { duration: 480, easing: "cubic-bezier(.6,0,.15,1)" }).onfinish = () => cover.remove();
+    document.querySelectorAll(".turn").forEach(e => e.remove());
+    const edge = back ? "M0 0C50 8 76 18 56 30S6 44 32 56 82 70 64 82 20 94 0 100Z" : "M90 0C40 8 14 18 34 30S84 44 58 56 8 70 26 82 70 94 90 100Z";
+    const wave = `<svg viewBox="0 0 90 100" preserveAspectRatio="none"><path d="${edge}"/></svg>`;
+    for (const [name, duration, sway] of [["turn tide", 680, 1.5], ["turn", 560, .7]]) {   // the blue tide trails the page-coloured cover
+      const cover = document.createElement("div"); cover.className = name + (back ? " back" : ""); cover.setAttribute("aria-hidden", "true"); cover.innerHTML = wave; document.body.append(cover);
+      const easing = "cubic-bezier(.6,0,.15,1)";
+      cover.firstChild.animate([{ transform: "scaleX(.2)" }, { transform: `scale(${sway},1.35)`, offset: .55 }, { transform: "scale(.6,1.1)" }], { duration, easing: "ease-in-out", fill: "both" });
+      cover.animate([{ transform: "none" }, { transform: `translateX(calc(${back ? "-100% - 160px" : "100% + 160px"}))` }], { duration, easing }).onfinish = () => cover.remove();
+    }
   }
   /* Page headline: each word rises out of a mask, one after another. */
   function headline(h) {

@@ -235,10 +235,13 @@ class EffectsTest(BrowserCase):
         self.assertEqual(button.evaluate("e => e.style.translate"), "")
         page.wait_for_function("() => !document.querySelector('.ripple')")
         page.evaluate("() => { location.hash = '#/model' }")
+        page.locator(".sb-sum.done").wait_for()   # the builder above the cards has its full height
         card = page.locator(".figs > .fig").first
         card.scroll_into_view_if_needed()
         page.wait_for_timeout(900)
-        card.hover(position={"x": 12, "y": 12})
+        box = card.bounding_box()
+        page.mouse.move(box["x"] + 30, box["y"] + 30)
+        page.mouse.move(box["x"] + 12, box["y"] + 12)
         self.assertIn("rotateX", card.evaluate("e => e.style.transform"))
         page.mouse.move(2, 2)
         self.assertEqual(card.evaluate("e => e.style.transform"), "")
@@ -258,6 +261,33 @@ class EffectsTest(BrowserCase):
             page.wait_for_function("() => parseFloat(document.querySelector('#s-limits').style.height) > innerHeight")
             page.evaluate("() => { const s = document.querySelector('#s-limits'); scrollTo({ top: s.getBoundingClientRect().bottom + scrollY - innerHeight, behavior: 'instant' }) }")
             page.wait_for_function("() => { const r = document.querySelector('#limit-list li:last-child').getBoundingClientRect(); return r.left > 0 && r.right <= innerWidth }")
+        self.assertEqual(self.problems, [])
+
+    def test_one_switch_stops_every_loop(self):
+        page = self.open("intro")
+        page.locator(".ring-turn").wait_for()
+        page.locator(".morenav > summary").click()
+        page.locator(".loops-link").click()
+        self.assertEqual(page.text_content(".loops-link"), "Play animations")
+        looping = "() => document.getAnimations().filter(a => a.effect.getTiming().iterations === Infinity && a.playState === 'running').length"
+        self.assertEqual(page.evaluate(looping), 0)
+        page.reload()   # the choice is remembered
+        page.locator(".ring-turn").wait_for()
+        self.assertEqual(page.evaluate(looping), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_galleries_show_their_pictures_and_open_pages(self):
+        page = self.open("intro")
+        page.locator(".ring-ctl [data-d='1']").click()
+        page.wait_for_function("() => Math.abs(parseFloat(document.querySelector('.ring-turn').style.getPropertyValue('--turn')) % 45) < .1")
+        page.evaluate("() => { location.hash = '#/pipeline' }")
+        page.locator(".strip-row").scroll_into_view_if_needed()
+        page.wait_for_function("() => [...document.querySelectorAll('.strip-row ul:first-child img')].slice(0, 3).every(i => i.complete && i.naturalWidth)")
+        page.locator(".strip-row a").nth(1).focus()
+        page.keyboard.press("Enter")
+        page.locator(".sb-out").wait_for(state="attached")
+        self.assertIn("#/model", page.url)
+        page.wait_for_function("() => !document.querySelector('.turn')")   # the page turn cleans up after itself
         self.assertEqual(self.problems, [])
 
     def test_reduced_motion_shows_everything_still(self):

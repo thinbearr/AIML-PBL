@@ -42,8 +42,7 @@
 }
 
 /* first load */
-.turn{position:fixed;inset:var(--chrome-h,57px) 0 0;z-index:25;background:var(--bg);border-left:3px solid var(--acc);pointer-events:none}
-.turn.back{border-left:0;border-right:3px solid var(--acc)}
+.turn{position:fixed;inset:var(--chrome-h,57px) 0 0;z-index:25;background:var(--bg);pointer-events:none}
 .boot{position:fixed;inset:57px 0 0;display:grid;place-items:center;align-content:center;gap:20px;color:var(--ink2);font:400 15px/1.4 var(--sans);animation:boot-in .3s .25s both}
 .boot svg{width:72px;height:72px}
 .boot rect{fill:var(--mut);transform-origin:0 0;animation:boot-bar 1.2s var(--ease) infinite alternate}
@@ -70,10 +69,8 @@
   .mq a:is(:hover,:focus-visible){color:var(--acc);text-decoration:underline;text-underline-offset:4px}
   .mq a b{font:500 13px var(--mono);color:var(--ink)}
   .mq em{font-style:normal;font-weight:500;color:var(--bad)}
-  .mq:is(:hover,:focus-within,.paused,.away) .mq-row{animation-play-state:paused}
+  .mq:is(:hover,:focus-within,.paused,.away) .mq-row,[data-loops=off] & .mq-row{animation-play-state:paused}
   .mq .iconbtn{width:32px;height:32px;min-height:0;padding:0;display:grid;place-items:center}
-  .mq .iconbtn i{width:9px;height:11px;border:solid currentColor;border-width:0 3px}
-  .mq.paused .iconbtn i{width:0;height:0;border-width:6px 0 6px 10px;border-color:transparent transparent transparent currentColor}
 
   /* abstract beside the field of dots */
   .s-abstract{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px 72px;align-items:center;padding-block:18vh}
