@@ -16,6 +16,7 @@ const STRAT = {
 /* Scorers compared on the model pages: our model, EPSS, CVSS and chance use the same colours as their strategies. */
 const SCORER = { model: "var(--s-ilp)", epss: "var(--s-epss)", cvss: "var(--s-cvss)", random: "var(--s-random)", base: "var(--s-nsga)", other: "var(--s-random)" };
 const ICON = {
+  arrow: "M4 12h16m-7-7 7 7-7 7",
   home: "M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
   flow: "M4 6h6v4H4zM14 14h6v4h-6zM10 8h4a2 2 0 0 1 2 2v4",
   db: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
@@ -111,7 +112,7 @@ function head(p) {
   };
   const note = notes[page.id];
   return `<header class="sectionhead">
-    <div><h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
+    <div>${page.nav === p.title ? "" : `<div class="eyebrow">${page.nav}</div>`}<h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
     ${note ? `<aside class="definition"><b>${note[0]}</b>${note[1]}</aside>` : ""}
   </header>`;
 }

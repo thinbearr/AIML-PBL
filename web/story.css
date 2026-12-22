@@ -13,22 +13,40 @@
 
   /* 0 · hero: the 2024 test CVEs sort themselves into the model's ranking as you scroll */
   .s-hero{height:300vh;position:relative}
-  .hero-stage{position:sticky;top:0;height:100vh;overflow:hidden;display:grid;align-items:center;padding:56px clamp(16px,5vw,80px) 0}
+  .hero-stage{--edge:clamp(16px,5vw,80px);--fade:clamp(0,calc(1.2 - var(--hp,0) * 3),1);
+    position:sticky;top:calc(-1 * var(--overhang,0px));min-height:100dvh;overflow:hidden;display:grid;align-items:center;
+    grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);padding:calc(var(--chrome-h,57px) + 28px) var(--edge) 72px;
+    background:linear-gradient(110deg,var(--surface),var(--bg) 85%)}
+  .hero-plot{align-self:stretch;pointer-events:none;opacity:var(--fade);position:relative;z-index:-1}
+  .hero-plot:before{content:"";position:absolute;inset:-18%;mask-image:radial-gradient(ellipse,#000 25%,transparent 70%);
+    background:linear-gradient(var(--line) 1px,transparent 1px) center/100% 40px,
+      linear-gradient(90deg,var(--line) 1px,transparent 1px) center/40px 100%,var(--acc-soft);opacity:.44}
   #hero-canvas{position:absolute;inset:0;width:100%;height:100%}
-  .hero-copy{position:relative;max-width:min(720px,52vw);transform:translateY(calc(var(--hp,0) * -48px));opacity:clamp(0,calc(1 - var(--hp,0) * 1.8),1)}
-  .hero-stats{display:flex;flex-wrap:wrap;gap:16px 48px;margin:40px 0 0}
-  .hero-stats div{border-left:1px solid var(--line2);padding-left:16px}
+  .hero-copy{position:relative;min-width:0;transform:translateY(calc(var(--hp,0) * -48px));opacity:var(--fade)}
+  .hero-copy .display{font-size:clamp(40px,4.42vw,80px);line-height:1.07;letter-spacing:-.038em}
+  .hero-copy .display>span{display:block}
+  .hero-copy .display>span:last-child{color:var(--acc)}
+  .hero-copy .lede{max-width:min(95%,56ch);text-wrap:pretty}
+  .hero-stats{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;max-width:590px;border-top:1px solid var(--line);
+    margin:clamp(24px,4.5vh,48px) 0 0;padding-top:22px}
+  .hero-stats div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+  .hero-stats div+div{border-left:1px solid var(--line);padding-left:clamp(12px,2vw,32px)}
   .hero-stats dt{font:400 13px/1.4 var(--sans);color:var(--mut)}
-  .hero-stats dd{margin:4px 0 0;font:500 clamp(28px,2.6vw,36px)/1 var(--sans);font-variant-numeric:tabular-nums}
+  .hero-stats dd{margin:0 0 7px;font:500 clamp(26px,2.4vw,36px)/1 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.035em}
   .hero-stats div:last-child dd{color:var(--bad)}
-  .hero-legend{position:absolute;right:clamp(16px,4vw,64px);bottom:32px;display:flex;gap:16px;font:400 13px/1 var(--sans);color:var(--ink2)}
+  .hero-scroll,.hero-legend{position:absolute;bottom:32px;display:flex;align-items:center;gap:18px;font:400 13px/1.4 var(--sans);color:var(--ink2)}
+  .hero-scroll{left:var(--edge);gap:8px;opacity:var(--fade)}
+  .hero-scroll svg{transform:rotate(90deg);color:var(--acc)}
+  .hero-legend{right:var(--edge);width:42%;justify-content:center}
+  &:has(.hero-legend[hidden]) .hero-scroll,&.no-scene :is(.hero-scroll,.hero-plot){display:none}
+  &.no-scene .hero-copy{grid-column:1/-1;max-width:800px;margin-inline:auto}
   .hero-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:0}
-  .c-cve{background:var(--dot)} .c-kev{background:var(--bad)}
+  .c-cve{background:var(--cloud)} .c-kev{background:var(--bad)}
   .hero-axis{position:absolute;inset:0;pointer-events:none;opacity:clamp(0,calc(var(--hp,0) * 2.4 - 1.4),1)}
   .hero-axis span{position:absolute;transform:translate(-50%,0);font:400 13px/1.4 var(--sans);color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
   .hero-axis span.grp{color:var(--ink2);transform:translate(-50%,-100%)}
   .hero-axis span.grp b{color:var(--bad);font-weight:500}
-  .hero-caption{position:absolute;left:clamp(16px,5vw,80px);top:96px;max-width:34rem;margin:0;font:500 clamp(22px,2.2vw,32px)/1.25 var(--display);letter-spacing:-.01em;
+  .hero-caption{position:absolute;left:var(--edge);top:calc(var(--overhang,0px) + 88px);max-width:34rem;margin:0;font:500 clamp(22px,2.2vw,32px)/1.25 var(--display);letter-spacing:-.01em;
     opacity:clamp(0,calc(var(--hp,0) * 2.4 - 1.4),1);transform:translateY(calc((1 - var(--hp,0)) * 12px))}
   .hero-caption b{color:var(--bad);font-weight:500}
 
@@ -202,24 +220,46 @@
 
   @media (max-width:900px){
     .s-hero{height:240vh}
-    .hero-copy{max-width:100%;align-self:start;margin-top:calc(var(--chrome-h,137px) - 56px + 24px)}
-    .hero-copy .display{font-size:clamp(36px,7vw,52px)}
-    .hero-copy .lede{font-size:16px;margin-top:16px}
-    .hero-stats{margin-top:20px;gap:12px 22px}
-    .hero-stats dd{font-size:26px}
+    .hero-stage{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;padding-bottom:48px}
+    .hero-copy{align-self:start}
+    .hero-copy .display{font-size:clamp(29px,8.3vw,54px)}
+    .hero-copy .lede{font-size:16px;margin-top:16px;max-width:60ch}
+    .hero-stats{margin-top:22px;padding-top:16px}
+    .hero-stats dd{font-size:clamp(20px,6.1vw,28px)}
     .s-actions{margin-top:20px}
-    .hero-caption{top:108px;right:16px}
-    .hero-stats{display:grid;grid-template-columns:repeat(3,auto);justify-content:start}
-    .hero-stats div{padding-left:10px}
-    .hero-stats dt{font-size:12px}
-    .s-actions .cta{height:44px;padding:0 16px}
-    .hero-legend{bottom:20px;left:20px;right:20px;justify-content:center;flex-wrap:wrap;line-height:1.4}
+    .hero-caption{top:calc(var(--overhang,0px) + 68px);right:16px;font-size:clamp(18px,5vw,22px)}
+    .hero-plot{min-height:160px}
+    .hero-scroll{display:none}
+    .hero-stats dt{font-size:12px;text-wrap:balance}
+    .s-actions .cta{height:44px;padding:0 clamp(10px,3.5vw,16px);font-size:14px}
+    .hero-legend{bottom:18px;left:12px;right:12px;width:auto;gap:12px;font-size:12px}
     .hero-axis span{font-size:12px}
     .console{grid-template-columns:minmax(0,1fr);padding:20px}
     .lane{grid-template-columns:minmax(92px,120px) 1fr 56px;gap:12px}
     .lane .vv{font-size:17px}
     .limit-list{grid-template-columns:1fr}
     .s-proof,.s-try,.s-limits,.s-more{padding-top:96px}
+  }
+  @media(max-width:900px) and (max-height:740px){
+    .hero-stage{padding-top:calc(var(--chrome-h,101px) + 16px);padding-bottom:36px}
+    .hero-copy .lede{font-size:15px;line-height:1.42;margin-top:10px}
+    .hero-stats,.s-actions{margin-top:14px}
+    .hero-stats{padding-top:12px}
+    .hero-legend{bottom:10px}
+    .hero-plot{min-height:140px}
+  }
+  @media(max-width:360px){
+    .hero-copy .display{font-size:8.2vw}
+    .s-actions{gap:8px}
+    .s-actions .cta{padding-inline:9px}
+    .hero-stats div+div{padding-left:7px}
+  }
+  @media(min-width:740px) and (max-width:900px) and (max-height:600px){
+    .hero-stage{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-rows:auto}
+    .hero-copy .display{font-size:4.8vw}
+    .hero-copy .lede{max-width:96%}
+    .hero-stats dd{font-size:24px}
+    .hero-legend{left:auto;right:var(--edge);width:38%}
   }
   /* short desktop screens: tighter copy so the pinned stage fits */
   @media (min-width:901px) and (max-height:820px){
@@ -232,12 +272,13 @@
     .split .w>span,.reveal,.race .tr i{opacity:1;transform:none;transition:none}
     .curve .ln{stroke-dashoffset:0;transition:none}
     .s-hero{height:auto}
-    .hero-stage{position:relative;height:auto;min-height:100vh;display:flex;flex-direction:column;align-items:start;padding:calc(var(--chrome-h,57px) + 30px) 5vw 28px}
-    .hero-copy{max-width:720px;opacity:1;transform:none;margin:0 0 18px}
+    .hero-stage{position:relative;top:0;height:auto;min-height:100vh;display:flex;flex-direction:column;align-items:start;padding:calc(var(--chrome-h,57px) + 30px) 5vw 28px}
+    .hero-copy{max-width:850px;opacity:1;transform:none;margin:0 0 24px}
+    .hero-scroll,.hero-plot{display:none}
     #hero-canvas{position:relative;display:block;height:250px;order:3}
     .hero-axis{display:none}
     .hero-caption{position:static;opacity:1;transform:none;order:2;font-size:20px}
-    .hero-legend{position:static;order:4;justify-content:start;margin-top:10px}
+    .hero-legend{position:static;order:4;justify-content:start;margin-top:10px;width:auto}
   }
 }
 

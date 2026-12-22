@@ -18,7 +18,11 @@ window.Story = (() => {
   function splitHeadline(el) {
     const text = el.textContent;
     el.setAttribute("aria-label", text);
-    el.innerHTML = text.split(/\s+/).map((w, i) => `<span class="w" aria-hidden="true"><span style="--wi:${i}">${esc(w)}</span></span>`).join(" ");
+    let i = 0;
+    for (const line of el.children) {
+      line.setAttribute("aria-hidden", "true");
+      line.innerHTML = line.textContent.split(/\s+/).map(w => `<span class="w"><span style="--wi:${i++}">${esc(w)}</span></span>`).join(" ");
+    }
   }
   function countUp(el) {
     if (el.dataset.done) return; el.dataset.done = 1;
@@ -40,10 +44,12 @@ window.Story = (() => {
     if(document.hidden) return;
     const vh=innerHeight,box=$("#s-hero",root),r=box.getBoundingClientRect();
     const ex=$("#s-exposure",root)?.getBoundingClientRect();
-    const hp=Motion.reduced()?1:clamp(-r.top/Math.max(1,r.height-vh));
+    // Let shorter screens scroll through all the copy before the ranking starts.
+    const overhang = Math.max(0, box.firstElementChild.offsetHeight - vh);
+    const hp = !hero ? 0 : Motion.reduced() ? 1 : clamp((-r.top-overhang)/Math.max(1,r.height-vh-overhang));
     if(r.bottom>0&&r.top<vh){
       box.style.setProperty("--hp",hp.toFixed(3));
-      $(".hero-copy",box).inert=!Motion.reduced()&&hp>.65;
+      $(".hero-copy",box).inert=!Motion.reduced()&&hp>=.4;
       hero?.update(hp);
     }
     if(arch===window.Arch)arch.update();
@@ -192,15 +198,18 @@ window.Story = (() => {
   <section class="s-hero" id="s-hero"><div class="hero-stage">
     <canvas id="hero-canvas" aria-hidden="true"></canvas><div class="hero-axis" id="hero-axis" aria-hidden="true"></div>
     <div class="hero-copy">
-      <h1 class="display split">Thousands of new CVEs. Which patch first?</h1>
-      <p class="lede">${REAL()?"The model estimates the chance that a vulnerability enters CISA KEV within a year. Live scoring starts with NVD publication records.":"The model estimates the chance of exploitation within a year using the synthetic study."} An optimizer then spends a fixed number of patch hours where that risk is highest.</p>
-      <div class="s-actions"><a class="cta" href="#/tool?s=planner">Open the planner</a>${REAL() ? `<button type="button" class="cta quiet" data-jump="s-arch">See how the model works</button>` : `<a class="cta quiet" href="#/model">See how the model works</a>`}</div>
+      <div class="eyebrow">Exploit-aware patch prioritization</div>
+      <h1 class="display split"><span>Thousands of new CVEs.</span> <span>Which patch first?</span></h1>
+      <p class="lede">${REAL()?"Starting with NVD records, the model estimates which vulnerabilities will enter CISA KEV within a year.":"The model estimates the chance of exploitation within a year using the synthetic study."} The optimizer then picks the patches that reduce the most risk within your budget.</p>
+      <div class="s-actions"><a class="cta" href="#/tool?s=planner">Open the planner ${ic("arrow", 18)}</a>${REAL() ? `<button type="button" class="cta quiet" data-jump="s-arch">How it works</button>` : `<a class="cta quiet" href="#/model">How it works</a>`}</div>
       <dl class="hero-stats">
         <div id="hs-live-box"><dt>CVEs scored live</dt><dd id="hs-live">–</dd></div>
         <div><dt>CVEs in the study</dt><dd id="hs-study">–</dd></div>
         <div><dt>Later exploited (${REAL() ? "CISA KEV" : "synthetic labels"})</dt><dd id="hs-pos">–</dd></div>
       </dl>
     </div>
+    <div class="hero-plot" aria-hidden="true"></div>
+    <div class="hero-scroll" aria-hidden="true">${ic("arrow", 16)} Scroll to rank the CVEs</div>
     <p class="hero-caption" id="hero-caption"></p>
     <div class="hero-legend" id="hero-legend" aria-hidden="true" hidden><span><i class="c-cve"></i>Sample of other CVEs</span><span><i class="c-kev"></i>Later exploited</span></div>
   </div></section>
