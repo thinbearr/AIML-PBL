@@ -53,7 +53,7 @@ class BrowserCase(unittest.TestCase):
         cls.addClassCleanup(playwright.stop)
         cls.browser = launch(playwright)
         cls.addClassCleanup(cls.browser.close)
-        folder = tempfile.TemporaryDirectory()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # Windows: a stopping solver worker can hold the file a moment longer
         cls.addClassCleanup(folder.cleanup)
         server = subprocess.Popen([sys.executable, "-u", "server.py", "0", "--dataset", cls.dataset, "--no-browser", "--workers", "1",
                                    "--db", str(Path(folder.name) / "db.sqlite3")], cwd=ROOT, stdout=subprocess.PIPE, text=True)
@@ -218,6 +218,68 @@ class SceneTest(BrowserCase):
         self.assertEqual(self.problems, [])
 
 
+class EffectsTest(BrowserCase):
+    """Pointer and scroll effects follow the reader, settle afterwards and never hide content."""
+
+    def test_buttons_and_cards_follow_the_pointer_and_settle(self):
+        page = self.open("intro")
+        button = page.locator(".s-actions .cta").first
+        page.wait_for_timeout(1200)   # the opening has finished
+        box = button.bounding_box()
+        page.mouse.move(box["x"] + box["width"] - 6, box["y"] + box["height"] / 2)
+        self.assertNotEqual(button.evaluate("e => e.style.translate"), "")
+        page.mouse.down()
+        self.assertEqual(page.locator(".s-actions .ripple").count(), 1)
+        page.mouse.move(5, 400)
+        page.mouse.up()
+        self.assertEqual(button.evaluate("e => e.style.translate"), "")
+        page.wait_for_function("() => !document.querySelector('.ripple')")
+        page.evaluate("() => { location.hash = '#/model' }")
+        card = page.locator(".figs > .fig").first
+        card.scroll_into_view_if_needed()
+        page.wait_for_timeout(900)
+        card.hover(position={"x": 12, "y": 12})
+        self.assertIn("rotateX", card.evaluate("e => e.style.transform"))
+        page.mouse.move(2, 2)
+        self.assertEqual(card.evaluate("e => e.style.transform"), "")
+        self.assertEqual(self.problems, [])
+
+    def test_spotlight_marquee_and_sideways_limits(self):
+        page = self.open("intro", 1280, 850)
+        show = page.locator(".sp-cap .btn")
+        show.wait_for()
+        show.click()
+        self.assertRegex(page.inner_text("[data-found]"), r"^\d+ of [\d,]+ dots were exploited")
+        if page.locator(".mq-row").count():   # needs at least five exploited CVEs in the sample
+            page.locator(".mq .iconbtn").click()
+            page.mouse.move(2, 2)
+            self.assertEqual(page.evaluate("() => getComputedStyle(document.querySelector('.mq-row')).animationPlayState"), "paused")
+        if page.locator("#limit-list li").count() > 3:
+            page.wait_for_function("() => parseFloat(document.querySelector('#s-limits').style.height) > innerHeight")
+            page.evaluate("() => { const s = document.querySelector('#s-limits'); scrollTo({ top: s.getBoundingClientRect().bottom + scrollY - innerHeight, behavior: 'instant' }) }")
+            page.wait_for_function("() => { const r = document.querySelector('#limit-list li:last-child').getBoundingClientRect(); return r.left > 0 && r.right <= innerWidth }")
+        self.assertEqual(self.problems, [])
+
+    def test_reduced_motion_shows_everything_still(self):
+        page = self.open("intro", reduced_motion="reduce")
+        page.locator(".sp-cap .btn").wait_for()
+        self.assertIn("dots were exploited", page.inner_text("[data-found]"))
+        self.assertEqual(page.locator("#s-limits.sideways").count(), 0)
+        box = page.locator(".s-actions .cta").first.bounding_box()
+        page.mouse.move(box["x"] + 4, box["y"] + 4)
+        self.assertEqual(page.locator(".s-actions .cta").first.evaluate("e => e.style.translate"), "")
+        running = page.evaluate("() => document.getAnimations().filter(a => a.playState === 'running').length")
+        self.assertEqual(running, 0)
+        self.assertEqual(self.problems, [])
+
+    def test_a_link_opens_the_score_of_the_cve_it_names(self):
+        page = self.open("intro")
+        cve = page.evaluate("async () => (await api('/api/data')).sample[1].cve_id")
+        page.evaluate("id => { location.hash = '#/model?cve=' + id }", cve)
+        page.wait_for_function("id => document.querySelector('.sb-rec b')?.textContent === id", arg=cve)
+        self.assertEqual(self.problems, [])
+
+
 class RealOverviewTest(BrowserCase):
     """The architecture is the real study's model, so it needs that study's Git LFS files."""
     dataset = "real"
@@ -240,6 +302,8 @@ class RealOverviewTest(BrowserCase):
         self.assertRegex(cve, r"^CVE-\d{4}-\d+$")
         self.assertIn(cve, page.text_content(".node[data-k='plan']"), "the patch step must be about the same CVE")
         self.assertIn("Label: added to CISA KEV", page.text_content(".node[data-k='cve']"))
+        self.assertGreaterEqual(page.locator(".mq-row > li:first-child li").count(), 5)
+        self.assertGreater(page.evaluate("() => parseFloat(document.querySelector('#s-limits').style.height)"), 1000)
         self.assertEqual(self.problems, [])
 
     def test_phones_and_reduced_motion_get_the_cards(self):

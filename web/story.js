@@ -54,12 +54,13 @@ window.Story = (() => {
     }
     if(arch===window.Arch)arch.update();
     if(words.length){const tops=words.map(w=>w.getBoundingClientRect().top);words.forEach((w,i)=>w.classList.toggle("lit",tops[i]<vh*.62));}
+    window.Effects?.scroll();
     if(ex&&relief&&ex.top<vh&&ex.bottom>0)relief.turn(clamp((vh-ex.top)/(vh+ex.height)));
   }
   const queue=()=>{if(root&&!queued){queued=true;heroFrame=requestAnimationFrame(update);}};
   addEventListener("scroll",queue,{passive:true});
-  addEventListener("resize",()=>{hero?.resize();mountArch();queue();});
-  matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",()=>{mountArch();queue();});
+  addEventListener("resize",()=>{hero?.resize();mountArch();Effects.measure();queue();});
+  matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",()=>{mountArch();Effects.measure();queue();});
   document.addEventListener("visibilitychange",queue);
 
   /* ---------- architecture: the pinned diagram where there is room for it, cards elsewhere ---------- */
@@ -176,7 +177,7 @@ window.Story = (() => {
       ["The networks are simulated", `Strategies are compared on ${nf(D.compare?.n_inventories)} generated inventories.`],
       ["Modelled risk is not exploitation", "“Risk removed” is the model's own estimate, not an observed outcome."],
     ]).filter(Boolean);
-    $("#limit-list").innerHTML = items.map(([b, s], i) => `<li class="reveal" style="transition-delay:${Math.min(i, 5) * 50}ms"><b>${esc(b)}</b><span>${esc(s)}</span></li>`).join("");
+    $("#limit-list").innerHTML = items.map(([b, s]) => `<li><b>${esc(b)}</b><span>${esc(s)}</span></li>`).join("");
   }
 
   const MORE = [["model", "Every metric, interval and candidate behind the probability, and a CVE explained feature by feature."],
@@ -205,7 +206,8 @@ window.Story = (() => {
     <div class="hero-legend" id="hero-legend" aria-hidden="true" hidden><span><i class="c-cve"></i>Sample of other CVEs</span><span><i class="c-kev"></i>Later exploited</span></div>
   </div></section>
 
-  <section class="s-abstract" aria-label="Abstract"><p id="s-abstract"></p></section>
+  <section class="mq" id="s-marquee" aria-label="Exploited CVEs"></section>
+  <section class="s-abstract" aria-label="Abstract"><p id="s-abstract"></p><div class="sp" id="s-rare"></div></section>
 
   ${REAL() ? `<section class="arch ${archMode()}" id="s-arch" aria-label="The model architecture, step by step">${archHtml(archMode())}</section>` : "" /* the diagram is the real study's model; the synthetic one has no text encoder, stacker or live route */}
 
@@ -234,7 +236,7 @@ window.Story = (() => {
       <a class="cta" id="s-open-planner" href="#/tool?s=planner">Open this budget in the planner</a></div>
   </section>
 
-  <section class="s-limits" id="s-limits"><header class="sec-head reveal"><h2 class="display">What this does not claim</h2></header><ol class="limit-list" id="limit-list"></ol></section>
+  <section class="s-limits" id="s-limits"><div class="lim-stage"><header class="sec-head reveal"><h2 class="display">What this does not claim</h2></header><ol class="limit-list" id="limit-list"></ol></div></section>
 
   <section class="s-more" id="s-more"><header class="sec-head reveal"><h2 class="display">Go deeper</h2></header>
     <ul class="s-links">${MORE.map(([id, line]) => `<li><a href="#/${id}"><b>${esc(PAGES[id].nav)}</b><span>${line}</span><i aria-hidden="true">→</i></a></li>`).join("")}</ul></section>
@@ -242,7 +244,7 @@ window.Story = (() => {
 </div>`;
 
   function leave() {
-    io?.disconnect(); hero?.dispose(); arch?.reset(); relief?.dispose?.(); cancelAnimationFrame(heroFrame);queued=false;
+    window.Effects?.leave(); io?.disconnect(); hero?.dispose(); arch?.reset(); relief?.dispose?.(); cancelAnimationFrame(heroFrame);queued=false;
     io = hero = relief = root = arch = trace = null; words = [];
   }
 
@@ -250,6 +252,7 @@ window.Story = (() => {
     leave();
     view.innerHTML = html();
     const mine = root = $(".story", view), here = () => mine === root && mine.isConnected && token === _routeToken;
+    $$(".sec-head h2.display,.s-exposure h2.display", mine).forEach(h => { h.innerHTML = `<span>${h.innerHTML}</span>`; h.classList.add("split"); });
     $$(".split", mine).forEach(splitHeadline);
     mine.addEventListener("click", e => { const b = e.target.closest("[data-jump]"); if (b) jump(b.dataset.jump); });
     relief = bindAtlas($(".atlas", mine), ST.meta.weights);
@@ -301,6 +304,7 @@ window.Story = (() => {
     words = Motion.reduced() ? [] : Motion.splitWords(abstract, "lw");
 
     renderResults(D); renderTry(D); renderLimits(D);
+    Effects.marquee($("#s-marquee"), D.data?.sample || []); Effects.spotlight($("#s-rare"), total || 0, pos || 0); Effects.attach(mine);
     $("#foot-meta").textContent = [ST.meta.model?.data, ST.meta.model?.sources?.kev?.catalog_version && `KEV ${ST.meta.model.sources.kev.catalog_version}`,
       live?.model_sha256 && `model ${live.model_sha256.slice(0, 12)}`, failed.length && `unavailable: ${failed.join(", ")}`].filter(Boolean).join(" · ");
     $$("[data-w]",mine).forEach(i=>i.style.width=i.dataset.w+"%");

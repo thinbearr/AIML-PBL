@@ -1,0 +1,123 @@
+/* Pointer and scroll effects (effects.js). Colours are the theme's tokens; nothing here adds a new one. Loaded last. */
+:root{--spring:linear(0,.36 9%,.84 20%,1.07 31%,1.1 38%,1.03 52%,.99 64%,1)}
+
+/* magnetic: follows closely, springs back */
+:is(.cta,.pnav,.breach-btn,#o-run,.sb-field .btn,.wordmark){transition:translate .5s var(--spring),transform .12s var(--ease),box-shadow .12s var(--ease),background-color .15s var(--ease),color .15s var(--ease),border-color .15s var(--ease)}
+.pulling:is(.cta,.pnav,.breach-btn,#o-run,.sb-field .btn,.wordmark){transition-duration:.1s,.12s,.12s,.15s,.15s,.15s}
+
+/* primary buttons sit on an edge and are pushed down onto it */
+.btn:not(.ghost,.sm),.story .cta:not(.quiet),.story .s-actions .cta:not(.quiet){--edge:color-mix(in srgb,var(--acc) 68%,#000);box-shadow:0 3px 0 var(--edge)}
+.breach-btn.btn{--edge:color-mix(in srgb,var(--bad) 68%,#000);box-shadow:0 3px 0 var(--edge)}
+.btn:not(.ghost,.sm):active,.story .cta:not(.quiet):active,.story .s-actions .cta:not(.quiet):active,.breach-btn.btn:active{transform:translateY(3px);box-shadow:0 0 0 var(--edge)}
+.btn:not(.ghost,.sm):disabled{box-shadow:none}
+.btn,.cta,.chip{position:relative;overflow:clip}
+.ripple{position:absolute;width:var(--d);height:var(--d);margin:calc(var(--d) / -2) 0 0 calc(var(--d) / -2);border-radius:50%;background:currentColor;opacity:.22;pointer-events:none;animation:ripple .55s ease-out both}
+@keyframes ripple{from{transform:scale(0)}to{transform:scale(1);opacity:0}}
+
+/* tilt: the card turns toward the pointer and its number stands off the surface */
+.figs>.fig{transition:transform .5s var(--spring),border-color .15s var(--ease)}
+.figs>.fig.tilting{transition-duration:.1s,.15s;transform-style:preserve-3d}
+.tilting .fig-in,.tilting summary{transform-style:preserve-3d}
+.tilting .fig-value{transform:translateZ(26px)}
+
+/* menu highlight */
+.strip.primary .pnav{z-index:1}
+.strip.primary .pnav,.strip.primary .pnav:hover,.strip.primary .pnav.on{background:transparent}
+.nav-pill{position:absolute;left:0;top:0;height:36px;border-radius:8px;background:var(--acc-soft);opacity:0;pointer-events:none;transition:transform .32s var(--ease),width .32s var(--ease),opacity .2s var(--ease),background-color .2s var(--ease)}
+.nav-pill.over{background:var(--bg2)}
+
+/* links redraw their underline */
+:is(.textlink,.lab-nav a,.story .note a,.lab-title>a){text-decoration:none;background:linear-gradient(currentColor,currentColor) 0 100%/100% 1px no-repeat;padding-bottom:2px}
+:is(.textlink,.lab-nav a,.story .note a,.lab-title>a):hover{text-decoration:none;animation:redraw .5s var(--ease)}
+@keyframes redraw{0%{background-position:100% 100%;background-size:100% 1px}45%{background-position:100% 100%;background-size:0 1px}46%{background-position:0 100%;background-size:0 1px}to{background-position:0 100%;background-size:100% 1px}}
+.story .s-links a{position:relative}
+.story .s-links a:after{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--acc);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease)}
+.story .s-links a:is(:hover,:focus-visible):after{transform:none}
+
+/* accordions open to their height (browsers without this open at once) */
+@supports (interpolate-size:allow-keywords){
+  :root{interpolate-size:allow-keywords}
+  details:not(.morenav)::details-content{height:0;overflow:clip;transition:height .32s var(--ease),content-visibility .32s allow-discrete}
+  details:not(.morenav)[open]::details-content{height:auto}
+}
+
+/* first load */
+.turn{position:fixed;inset:var(--chrome-h,57px) 0 0;z-index:25;background:var(--bg);border-left:3px solid var(--acc);pointer-events:none}
+.turn.back{border-left:0;border-right:3px solid var(--acc)}
+.boot{position:fixed;inset:57px 0 0;display:grid;place-items:center;align-content:center;gap:20px;color:var(--ink2);font:400 15px/1.4 var(--sans);animation:boot-in .3s .25s both}
+.boot svg{width:72px;height:72px}
+.boot rect{fill:var(--mut);transform-origin:0 0;animation:boot-bar 1.2s var(--ease) infinite alternate}
+.boot rect:first-child{fill:var(--acc)}.boot rect:nth-child(2){animation-delay:.12s}.boot rect:nth-child(3){animation-delay:.24s}
+@keyframes boot-in{from{opacity:0}}
+@keyframes boot-bar{from{transform:scaleX(.25)}to{transform:scaleX(1)}}
+
+/* Overview */
+.story{
+  .hero-copy>*{animation:rise .7s var(--ease) both}
+  .hero-copy>h1{animation:none}
+  .hero-copy>.lede{animation-delay:.28s}.hero-copy>.s-actions{animation-delay:.38s}.hero-copy>.hero-stats{animation-delay:.48s}
+  .hero-plot:before{translate:calc(var(--ax,0) * -18px) calc(var(--ay,0) * -14px)}
+  .reveal.in .split .w>span{transform:none}
+
+  /* marquee */
+  .mq{position:relative;z-index:2;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:24px;align-items:center;padding:14px clamp(16px,5vw,80px);border-block:1px solid var(--line2);background:var(--surface)}
+  .mq p{margin:0;font:500 14px/1.4 var(--sans);color:var(--ink)}
+  .mq-view{overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 32px,#000 calc(100% - 32px),transparent)}
+  .mq ul{display:flex;list-style:none;margin:0;padding:0}
+  .mq-row{width:max-content;animation:mq var(--s) linear infinite}
+  .mq li li{padding-right:36px;white-space:nowrap;font-size:14px;color:var(--ink2)}
+  .mq a{color:inherit;text-decoration:none}
+  .mq a:is(:hover,:focus-visible){color:var(--acc);text-decoration:underline;text-underline-offset:4px}
+  .mq a b{font:500 13px var(--mono);color:var(--ink)}
+  .mq em{font-style:normal;font-weight:500;color:var(--bad)}
+  .mq:is(:hover,:focus-within,.paused,.away) .mq-row{animation-play-state:paused}
+  .mq .iconbtn{width:32px;height:32px;min-height:0;padding:0;display:grid;place-items:center}
+  .mq .iconbtn i{width:9px;height:11px;border:solid currentColor;border-width:0 3px}
+  .mq.paused .iconbtn i{width:0;height:0;border-width:6px 0 6px 10px;border-color:transparent transparent transparent currentColor}
+
+  /* abstract beside the field of dots */
+  .s-abstract{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px 72px;align-items:center;padding-block:18vh}
+  .sp-stage{position:relative;height:clamp(300px,52vh,500px)}
+  .sp-stage canvas{position:absolute;inset:0;width:100%;height:100%;cursor:none;touch-action:pan-y}
+  .s-abstract .sp-cap{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;max-width:none;margin:14px 0 0;font:400 14px/1.5 var(--sans);letter-spacing:0;color:var(--ink2)}
+  .sp-cap b{color:var(--ink);font-weight:500}
+  .sp-cap .btn{margin-left:auto}
+
+  /* the results open from a panel to the full width */
+  .s-proof.night{--open:1;clip-path:inset(0 calc((1 - var(--open)) * 7vw) round calc((1 - var(--open)) * 32px))}
+
+  /* the budget console tips up to face the reader */
+  .s-try{perspective:1400px}
+  .console{--flat:1;rotate:x calc((1 - var(--flat)) * 16deg);transform-origin:50% 100%}
+
+  /* limits, sideways */
+  .sideways.s-limits{max-width:none;padding:0}
+  .sideways .lim-stage{position:sticky;top:0;height:100vh;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:56px;overflow:hidden;padding:56px 0 0 max(clamp(16px,5vw,80px),calc((100% - 1200px) / 2))}
+  .sideways .sec-head{margin:0}
+  .sideways .limit-list{display:flex;gap:0;width:100%;will-change:transform}
+  .sideways .limit-list li{flex:0 0 min(440px,38vw);padding:8px 48px 8px 28px;border-top:0;border-left:1px solid var(--line2)}
+  .sideways .limit-list li:last-child{margin-right:max(clamp(16px,5vw,80px),calc((100vw - 1200px) / 2))}
+  .sideways .limit-list b{font:500 clamp(24px,2.1vw,32px)/1.2 var(--display);letter-spacing:-.015em;margin-bottom:20px;min-height:3.6em}
+  .sideways .limit-list span{font-size:17px;line-height:1.55}
+
+  @media (max-width:900px){
+    .s-abstract{grid-template-columns:minmax(0,1fr);padding-block:12vh}
+    .sp-stage{height:320px}
+    .mq{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+    .mq-view{grid-column:1/-1;grid-row:2}
+  }
+}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}
+@keyframes mq{to{transform:translateX(-50%)}}
+
+@media (prefers-reduced-motion:reduce){
+  .story .hero-copy>*,.boot,.boot rect{animation:none}
+  .story .mq-row{animation:none;width:auto}
+  .story .mq-view{overflow-x:auto;mask-image:none}
+  .story .mq-row>li[aria-hidden],.story .mq .iconbtn{display:none}
+  .story .console{rotate:none}
+  .nav-pill,.story .s-links a:after,:is(.cta,.pnav,.btn,.wordmark),.figs>.fig{transition:none}
+  :is(.textlink,.lab-nav a,.story .note a,.lab-title>a):hover{animation:none}
+  details:not(.morenav)::details-content{transition:none}
+}
+@media print{.boot,.ripple,.turn{display:none}}

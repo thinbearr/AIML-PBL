@@ -61,6 +61,8 @@ the JSON API and the vanilla-JS site (`web/`). Two studies: `real` (NVD + KEV + 
 - Main page visuals: `web/scenes.js` + `web/scenes.css` (strategy race on the Overview, score builder on Risk model, budget fill on the Planner, evidence
   timeline on Limits). They draw API numbers only; the race must keep showing all backtested budgets, including 30% where EPSS + ILP leads.
   `.night` in `web/shell.css` is the dark section used by the Overview results and the host map.
+- Pointer and scroll effects: `web/effects.js` + `web/effects.css` (loaded last, theme tokens only). Each reacts to the reader and settles; the marquee is the
+  only loop and has a pause button. Reduced motion shows everything still. Do not animate `#view` itself: page turns move a fixed cover (`Motion.turn`).
 - Planner settings are URL-backed in `web/app.js` and `web/pages2.js`. `web/planner-tools.js` supplies the printable
   list, the glossary with its in-text explanations, and the planner transitions. `web/motion.js` holds page turns, reveals and count-ups. `web/breach.js` controls the illustrative replay and loads `web/attack3d.js`/three.js
   on demand. Self-hosted WOFF2 fonts and OFL licenses live in `web/vendor/fonts/`.

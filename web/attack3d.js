@@ -226,7 +226,8 @@ export function mountTowers(stage, hosts, opts) {
     yaw += turns[0]; pitch = Math.max(.12, Math.min(1.35, pitch + turns[1])); start();
   });
 
-  let last = performance.now();
+  let last = performance.now(), spin = reduced() ? 0 : 1.7;
+  yaw -= spin;
   function renderNow() {
     if (destroyed || !shown || !onScreen || document.hidden) return;
     paint();
@@ -242,6 +243,7 @@ export function mountTowers(stage, hosts, opts) {
     if (!shown || !onScreen || document.hidden) return;
     const dt = Math.min(.05,(now-last)/1000); last=now;
     let moving=false;
+    if (spin > .004) { const step = drag ? spin : spin * Math.min(1, dt * 3.2); spin -= step; yaw += step; moving = true; }
     for (const s of state) {
       const difference=s.target-s.height;
       if (Math.abs(difference)<.002 || reduced()) s.height=s.target;
@@ -334,6 +336,7 @@ export function mountTowers(stage, hosts, opts) {
     yaw=-.65+.2*(end.x/W);
   }
   function cinematicFrame(run,t) {
+    spin = 0;
     cancelAnimationFrame(frame);frame=0;
     for (const s of state) s.height=s.target;
     frameBreach(run,t);

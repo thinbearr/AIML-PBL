@@ -164,7 +164,7 @@ PAGES.model.render = async (v, token) => {
     const hits = d.sample.filter(c => c.label === 1), modest = [...hits].sort((a, b) => a.cvss - b.cvss)[0];
     const quiet = top.rows.filter(c => c.label === 0).sort((a, b) => (a.product === "unknown") - (b.product === "unknown") || a.p_exploit - b.p_exploit)[0];
     const ex = [hits[0] && [hits[0], "exploited"], modest && modest !== hits[0] && [modest, "exploited"], quiet && [quiet, "not exploited"]].filter(Boolean);
-    Scenes.builder($("#m-build"), (ex.length ? ex : d.sample.slice(0, 3).map(c => [c, "sample"])).map(([c, w]) => ({ id: c.cve_id, why: `CVSS ${nf(c.cvss, 1)}, ${w}` })));
+    Scenes.builder($("#m-build"), (ex.length ? ex : d.sample.slice(0, 3).map(c => [c, "sample"])).map(([c, w]) => ({ id: c.cve_id, why: `CVSS ${nf(c.cvss, 1)}, ${w}` })), new URLSearchParams(location.hash.split("?")[1]).get("cve"));
   }).catch(e => { if (token === _routeToken) $("#m-build")?.remove(); });
   BarChart($("#m-pr"), { max: Math.max(...bars("pr_auc").map(b => b.value)) * 1.15, fmt: v => nf(v, 3), rows: bars("pr_auc") });
   BarChart($("#m-rc"), { max: Math.max(...bars("recall@100").map(b => b.value)) * 1.15, fmt: v => pc(v * 100, 1), rows: bars("recall@100") });

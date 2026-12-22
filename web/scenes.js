@@ -67,7 +67,7 @@ window.Scenes = (() => {
   }
 
   /* ---------- the score builder: one CVE's probability, added up factor by factor ---------- */
-  function builder(host, examples) {
+  function builder(host, examples, asked) {
     host.innerHTML = `<form class="sb-ask"><label for="sb-id">Take any CVE apart</label><div class="sb-field"><input type="text" id="sb-id" placeholder="CVE-2024-3400" spellcheck="false" autocomplete="off"><button class="btn">Show its score</button></div>
         <div class="sb-ex">${examples.map(e => `<button type="button" class="chip" data-id="${esc(e.id)}"><b>${esc(e.id)}</b> ${esc(e.why)}</button>`).join("")}</div><p class="sb-msg" role="status"></p></form>
       <div class="sb-out" aria-live="polite"></div>`;
@@ -103,6 +103,7 @@ window.Scenes = (() => {
           <div class="sb-meter"><i></i>${avg != null ? `<em style="left:${avg * 100}%"></em>` : ""}</div><p class="sb-scale"><span>${avg != null ? `average CVE ${nf(avg * 100, 1)}%` : "0%"}</span><span>100%</span></p>
           <p class="sb-epss">${epss ? epss.epss_known ? `Blended with EPSS: higher than ${nf(epss.epss_percentile * 100, 1)}% of CVEs at publication.` : "No EPSS score within 31 days, so the record alone decides." : ""}</p>
           <p class="sb-real ${c.label ? "hit" : ""}">${c.label == null ? "Its one-year follow-up is still open." : c.label ? `What happened: ${REAL() ? "CISA confirmed exploitation" : "labelled as exploited (synthetic)"} on ${esc(c.kev_date)}.` : `What happened: not ${REAL() ? "added to CISA KEV" : "labelled as exploited (synthetic)"} within a year.`}</p></div>`;
+      Effects.scramble($(".sb-rec b", out), c.cve_id);
       const els = $$(".sb-row", out), big = $(".sb-big", out), stage = $(".sb-stage", out), meter = $(".sb-meter i", out), sum = $(".sb-sum", out), step = Motion.reduced() ? 0 : 230;
       const finish = () => {
         stage.textContent = "Chance of exploitation within a year"; sum.classList.add("done");
@@ -118,7 +119,7 @@ window.Scenes = (() => {
     }
     $("form", host).onsubmit = e => { e.preventDefault(); explain(input.value); };
     $$(".chip", host).forEach(b => b.onclick = () => explain(b.dataset.id));
-    if (examples[0]) explain(examples[0].id);
+    if (asked || examples[0]) explain(asked || examples[0].id);
   }
 
   /* ---------- the budget fill: every selected patch as a block, laid along the hours ---------- */

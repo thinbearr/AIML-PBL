@@ -24,13 +24,16 @@ window.Motion = (() => {
     return words;
   }
 
-  /* The new page slides in from the side it sits on in the menu. */
+  /* A page turn, from the side the new page sits on in the menu. */
   let current = null;
   function turn(view, id) {
     const at = x => NAV.findIndex(p => p.id === x), back = at(id) < at(current), first = current === null, same = current === id;
     current = id;
     if (first || same || reduced() || !view.animate) return;
-    view.animate([{ opacity: 0, transform: `translateX(${back ? -20 : 20}px)` }, { opacity: 1, transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
+    // A cover slides off the new page. The page itself stays still: moving it makes the browser draw its whole height at once.
+    document.querySelector(".turn")?.remove();
+    const cover = document.createElement("div"); cover.className = "turn" + (back ? " back" : ""); cover.setAttribute("aria-hidden", "true"); document.body.append(cover);
+    cover.animate([{ transform: "none" }, { transform: `translateX(${back ? -101 : 101}%)` }], { duration: 480, easing: "cubic-bezier(.6,0,.15,1)" }).onfinish = () => cover.remove();
   }
   /* Page headline: each word rises out of a mask, one after another. */
   function headline(h) {
@@ -107,6 +110,7 @@ window.Motion = (() => {
   }
   /* The rule under the tool's section nav slides to the active section. */
   function navInk() {
+    window.Effects?.navPill();
     const ink = document.getElementById("navink"), strip = document.getElementById("navscroll"), on = strip?.querySelector(".nav.on");
     if (ink) {
       ink.style.opacity = on ? 1 : 0;

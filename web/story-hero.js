@@ -38,7 +38,7 @@ export function mountHero(canvas, axisEl, capEl, I) {
   }
 
   /* end: the ranked list (rank 1 on the left) and, apart from it, everything the model ranked lower */
-  let W = 0, H = 0, unit = 1, fit = 1, wide = true, L = null, last = 0, dots = null, line = "", accent = "";
+  let W = 0, H = 0, unit = 1, fit = 1, wide = true, L = null, last = 0, dots = null, line = "", accent = "", alarm = "";
   const stage = canvas.parentElement, plot = stage.querySelector(".hero-plot");
   let centerX = 0, centerY = 0, radius = 0, rankY = 0;
   function layout() {
@@ -85,6 +85,7 @@ export function mountHero(canvas, axisEl, capEl, I) {
     ctx.stroke();
     ctx.restore();
   }
+  const nearX = new Float32Array(COUNT), nearY = new Float32Array(COUNT); let near = [], cursor = null;   // points around the pointer, linked to each other
   let yaw = 0, tilt = 0, aimX = 0, aimY = 0, gather = reduced() ? 1 : 0, born = 0, frame = 0;
   function draw(p) {
     last = p;
@@ -96,7 +97,7 @@ export function mountHero(canvas, axisEl, capEl, I) {
     const gx = centerX + (W / 2 - centerX) * e, gy = centerY + (rankY - centerY) * e;
     const turn = yaw + p * .9, cy = Math.cos(turn), sy = Math.sin(turn), cx = Math.cos(tilt), sx = Math.sin(tilt), spread = .55 + .45 * g;
     ctx.clearRect(0, 0, W, H);
-    guides(g * clamp(1 - p * 3));
+    guides(g * clamp(1 - p * 3)); near = [];
     for (let i = 0; i < COUNT; i++) {
       const kev = i >= OTHER, k = smooth(clamp(travel * 1.4 - seed[i] * .4));
       const ax = from[i * 3] * spread, ay = from[i * 3 + 1] * spread, az = from[i * 3 + 2] * spread;
@@ -105,6 +106,7 @@ export function mountHero(canvas, axisEl, capEl, I) {
       const persp = CAMERA / (CAMERA - z * .65), px = gx + x * s * persp, py = gy - y * s * persp;
       const size = (kev ? 6 : 3.2) * persp * dotScale;
       if (px < -8 || py < -8 || px > W + 8 || py > H + 8) continue;
+      if (cursor && p < .2 && z > -.6 && Math.hypot(px - cursor.x, py - cursor.y) < 110) { nearX[i] = px; nearY[i] = py; near.push(i); }
       const depth = clamp((z + 3.2) / 6.4);                                   // nearer points are stronger, which is what reads as depth
       if (kev && depth > .68 && p < .4) {
         ctx.globalAlpha = .13 * g * (1 - p / .4);
@@ -112,6 +114,16 @@ export function mountHero(canvas, axisEl, capEl, I) {
       }
       ctx.globalAlpha = ((kev ? .58 : .18) + (kev ? .42 : .72) * depth) * (1 - k) * g + .92 * k;
       ctx.drawImage(kev ? dots.attack : dots.other, px - size / 2, py - size / 2, size, size);
+    }
+    if (near.length) {
+      ctx.lineWidth = 1;
+      for (let a = 0; a < near.length; a++) for (let b = a + 1; b < near.length; b++) {
+        const i = near[a], j = near[b], d = Math.hypot(nearX[i] - nearX[j], nearY[i] - nearY[j]);
+        if (d > 34) continue;
+        const fade = 1 - Math.hypot((nearX[i] + nearX[j]) / 2 - cursor.x, (nearY[i] + nearY[j]) / 2 - cursor.y) / 110;
+        ctx.globalAlpha = Math.max(0, fade * (1 - d / 34) * 1.3); ctx.strokeStyle = i >= OTHER || j >= OTHER ? alarm : accent;
+        ctx.beginPath(); ctx.moveTo(nearX[i], nearY[i]); ctx.lineTo(nearX[j], nearY[j]); ctx.stroke();
+      }
     }
     ctx.globalAlpha = clamp((p - .6) / .4) * .8;
     if (ctx.globalAlpha > 0) {
@@ -133,15 +145,16 @@ export function mountHero(canvas, axisEl, capEl, I) {
     if (!canvas.isConnected || document.hidden) return;
     if (gather < 1) { born ||= now; gather = Math.min(1, (now - born) / 900); }
     yaw += (aimX * .45 - yaw) * .09; tilt += (aimY * .22 - tilt) * .09;
+    stage.style.setProperty("--ax", (yaw / .45).toFixed(3)); stage.style.setProperty("--ay", (tilt / .22).toFixed(3));   // the grid behind moves the other way
     draw(last);
     if (gather < 1 || Math.abs(aimX * .45 - yaw) + Math.abs(aimY * .22 - tilt) > .002) wake();
   }
   const wake = () => { if (!frame) frame = requestAnimationFrame(tick); };
   const aim = e => {
     if (e.pointerType !== "mouse" || reduced() || last > .9) return;
-    const r = stage.getBoundingClientRect(); aimX = (e.clientX - r.left) / r.width * 2 - 1; aimY = (e.clientY - r.top) / r.height * 2 - 1; wake();
+    const r = stage.getBoundingClientRect(); aimX = (e.clientX - r.left) / r.width * 2 - 1; aimY = (e.clientY - r.top) / r.height * 2 - 1; cursor = { x: e.clientX - r.left, y: e.clientY - r.top }; wake();
   };
-  const rest = () => { aimX = aimY = 0; wake(); };
+  const rest = () => { aimX = aimY = 0; cursor = null; wake(); };
   stage.addEventListener("pointermove", aim); stage.addEventListener("pointerleave", rest);
 
   function resize() {
@@ -173,7 +186,7 @@ export function mountHero(canvas, axisEl, capEl, I) {
       const c = document.createElement("canvas"); c.width = c.height = 24;
       const g = c.getContext("2d"); g.fillStyle = colour; g.beginPath(); g.arc(12, 12, 11, 0, Math.PI * 2); g.fill(); return c;
     };
-    accent = css("--acc");
+    accent = css("--acc"); alarm = css("--bad");
     dots = { other: dot(css("--cloud")), attack: dot(css("--bad")) }; line = css("--mut");
     draw(last);
   }
