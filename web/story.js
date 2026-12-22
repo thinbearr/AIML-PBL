@@ -81,22 +81,13 @@ window.Story = (() => {
 
   /* ---------- results: figures, race, discovery curve ---------- */
   function renderResults(D) {
-    const rows = (D.compare?.summary || []).filter(r => Math.abs(r.budget_frac - .2) < 1e-9), by = Object.fromEntries(rows.map(r => [r.strategy, r]));
-    const fixed = k => by[k]?.exposure_mean ?? by[k]?.coverage_mean, std = k => by[k]?.exposure_std ?? by[k]?.coverage_std;
-    if (!rows.length) { $("#race").innerHTML = `<p class="note">The backtest results could not be loaded.</p>`; return; }
-    const ml = fixed("ml_ilp"), ep = fixed("epss_ilp"), cv = fixed("cvss_sorted"), M = D.model?.metrics || {}, now = (D.strategies || []).find(s => s.strategy === "ml_ilp"), cvNow = (D.strategies || []).find(s => s.strategy === "cvss_sorted");
+    const M = D.model?.metrics || {}, by = Object.fromEntries((D.strategies || []).map(s => [s.strategy, s])), now = by.ml_ilp, cvNow = by.cvss_sorted;
+    Scenes.race($("#race"), D.compare, { order: ORDER, notes: NOTE });
     $("#s-figs").innerHTML = figs([
-      fig({ kind: "hind", href: "#/evidence", label: "Dangerous exposures fixed", value: nf(ml, 1), num: ml, unit: "%", better: "up", note: "",
-        vs: [ep != null && { v: ep, label: "EPSS + ILP", mode: "pts" }, cv != null && { v: cv, label: "CVSS-sorted", mode: "pts" }], sub: `ML + ILP at a 20% budget, mean of ${nf(D.compare.n_inventories)} networks` }),
       M.planner?.pr_auc != null && fig({ kind: "model", href: "#/model", label: "Ranking quality, PR-AUC", value: nf(M.planner.pr_auc, 3), num: M.planner.pr_auc, better: "up", note: "",
         vs: [M.epss_baseline?.pr_auc != null && { v: M.epss_baseline.pr_auc, label: "EPSS alone", d: 3 }], sub: "held-out test year" }),
       now && fig({ kind: "plan", href: "#/planner", label: "Modelled risk removed now", value: nf(now.risk_removed_pct, 1), num: now.risk_removed_pct, unit: "%", better: "up", note: "",
-        vs: [cvNow && { v: cvNow.risk_removed_pct, label: "CVSS-sorted", mode: "pts" }], sub: `loaded network, ${nf(now.n_selected)} patches in ${nf(now.cost_used, 0)} h` })], "s-tiles");
-    const max = Math.min(100, Math.ceil(Math.max(...rows.map(r => fixed(r.strategy)), 10) / 10) * 10 + 10);
-    $("#race").innerHTML = ORDER.filter(k => by[k]).map((k, i) => `<div class="lane ${k === "ml_ilp" ? "hi" : ""}"><span class="nm">${STRAT[k].name}<small>${NOTE[k]}</small></span>
-      <span class="tr"><i style="--c:${tone(k)};--k:${i}" data-w="${fixed(k) / max * 100}"></i></span><span class="vv">${num(fixed(k), 1, "%")}</span></div>`).join("")
-      + `<p class="note" style="margin:4px 0 0">Bars on a 0–${max}% scale · mean over ${nf(D.compare.n_inventories)} networks · higher is better</p>`;
-    if (ml != null && ep != null && cv != null) $("#race-note").innerHTML = `ML + ILP fixes <b>${nf(ml, 1)}%</b> of the dangerous exposures: <b>${nf(Math.abs(ml - ep), 1)} points</b> ${ml >= ep ? "more" : "fewer"} than the same optimizer driven by EPSS (the fair comparison), and <b>${nf(Math.abs(ml - cv), 1)} points</b> ${ml >= cv ? "more" : "fewer"} than patching by CVSS. ± over networks: ${nf(std("ml_ilp"), 1)} vs ${nf(std("epss_ilp"), 1)}.`;
+        vs: [cvNow && { v: cvNow.risk_removed_pct, label: "CVSS-sorted", mode: "pts" }], sub: `loaded network at a 20% budget, ${nf(now.n_selected)} patches in ${nf(now.cost_used, 0)} h` })], "s-tiles");
 
     const I = D.impact, wrap = $(".curve-wrap", root);
     if (!I?.series?.planner) { wrap.hidden = true; return; }
@@ -226,14 +217,13 @@ window.Story = (() => {
     ${coverMap()}
   </div></section>
 
-  <section class="s-proof" id="s-results">
+  <section class="s-proof night" id="s-results">
     <header class="sec-head reveal"><h2 class="display">Same patch budget, more of the dangerous exposures fixed</h2>
-      <p class="lede">Simulated networks running ${REAL() ? "real software and CVEs from the 2024 test year" : "software and CVEs from the synthetic study"}. Every strategy gets 20% of the patch hours. A dangerous exposure is a host running a CVE that was later ${REAL() ? "confirmed by CISA as exploited" : "labelled as exploited"}.</p></header>
-    <div class="s-figs reveal" id="s-figs"></div>
-    <div class="race reveal" id="race" role="group" aria-label="Share of dangerous exposures fixed by each strategy"></div>
-    <p class="note reveal" id="race-note"></p>
+      <p class="lede">Simulated networks running ${REAL() ? "real software and CVEs from the 2024 test year" : "software and CVEs from the synthetic study"}. Every strategy gets the same patch hours. A dangerous exposure is a host running a CVE that was later ${REAL() ? "confirmed by CISA as exploited" : "labelled as exploited"}.</p></header>
+    <div class="race" id="race"></div>
     <div class="curve-wrap reveal"><div class="curve-head"><h3>Exploited CVEs found as you work down each ranking</h3><p>Test year · <span id="curve-n"></span></p></div>
       <svg class="curve" id="curve" viewBox="0 0 800 340" role="img" aria-label="Exploited CVEs found against CVEs reviewed, for our model, EPSS and CVSS"></svg><div class="curve-legend" id="curve-legend"></div></div>
+    <div class="s-figs reveal" id="s-figs"></div>
   </section>
 
   <section class="s-try" id="s-try">

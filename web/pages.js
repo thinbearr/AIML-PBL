@@ -135,7 +135,7 @@ PAGES.model.render = async (v, token) => {
   if (token !== _routeToken) return;
   v.innerHTML = head({ page:"model", kick: "Step 4 · Exploit-probability model", title: "From a CVE record to a calibrated probability", lede: "Cost-sensitive tree models predict P(exploited within a year). A missed exploited CVE is far more expensive than a false alarm, and the probabilities are calibrated so they can be multiplied into risk.",
     explain: { what: "Test-period performance of every model against the CVSS-only and EPSS baselines, calibration, feature importances and a live cost-ratio slider.", why: "Accuracy would reward predicting 'never exploited'. PR-AUC and recall@100 measure what a patch team needs: are the exploited CVEs near the top of the list?", say: stacked ? "Walk the model-selection table: each candidate is judged across two rolling validation years, the winner is stacked with EPSS, and only then is the untouched test year scored. Finish on the cost-ratio slider." : "Show RF beating CVSS. Then be upfront: EPSS wins here because it carries richer signals — the synopsis predicts exactly that. Finish on the cost-ratio slider." } }) +
-    `${figs([
+    `<section class="sb" id="m-build" aria-label="How one CVE gets its score"></section><h2>How well it ranks</h2>${figs([
       fig({ kind: "model", hero: true, label: "Planner model PR-AUC", value: nf(pm.pr_auc, 3), better: "up",
         vs: stacked ? [{ v: M.epss_baseline.pr_auc, label: "EPSS alone" }, { v: base.pr_auc, label: `${esc(baseName)} alone` }] : [{ v: M.cvss_baseline.pr_auc, label: "CVSS only" }],
         meter: { v: pm.pr_auc, max: 1, unit: "", ticks: [{ v: M.epss_baseline.pr_auc, label: "EPSS" }] }, sub: `test year · ${esc(pm.name || "planner")}` }),
@@ -158,6 +158,14 @@ PAGES.model.render = async (v, token) => {
     <div class="card"><h3>Calibration (test)</h3><p class="sub">Predicted probability vs observed rate. On the diagonal = trustworthy as a risk value.</p><div id="m-cal"></div><p class="small mut" style="margin:8px 0 0">${stacked ? `Planner probabilities (${esc(pm.name || "planner")}): Brier <b>${nf(pm.brier_calibrated, 4)}</b> vs <b>${nf(rf.brier_calibrated, 4)}</b> for ${esc(baseName)} alone.` : `Brier score ${nf(rf.brier_raw, 4)} (raw scores) → <b>${nf(pm.brier_calibrated, 4)}</b> after isotonic calibration.`}</p></div></div>
     <div class="grid g2 mt"><div class="card"><h3>What the ${M.planner ? esc(baseName) : "Random Forest"} relies on</h3><p class="sub">Feature importance (top 12; <span class="mono">bert_k</span> = CySecBERT meaning component k)</p><div id="m-fi"></div></div>
     <div class="card"><h3>The interpretable Decision Tree</h3><p class="sub">Top four levels: readable rules an analyst can challenge.</p><pre tabindex="0" style="max-height:360px;overflow:auto;font:15px/1.5 var(--mono);background:var(--surface2);padding:12px;border-radius:1px;margin:0">${esc(m.tree)}</pre></div></div>`;
+  /* Three real examples: the strongest hit, a hit with a lower CVSS score, and a top CVSS score that was not exploited. */
+  Promise.all([api("/api/data"), api("/api/cves", { sort: "cvss", split: "test" })]).then(([d, top]) => {
+    if (token !== _routeToken) return;
+    const hits = d.sample.filter(c => c.label === 1), modest = [...hits].sort((a, b) => a.cvss - b.cvss)[0];
+    const quiet = top.rows.filter(c => c.label === 0).sort((a, b) => (a.product === "unknown") - (b.product === "unknown") || a.p_exploit - b.p_exploit)[0];
+    const ex = [hits[0] && [hits[0], "exploited"], modest && modest !== hits[0] && [modest, "exploited"], quiet && [quiet, "not exploited"]].filter(Boolean);
+    Scenes.builder($("#m-build"), (ex.length ? ex : d.sample.slice(0, 3).map(c => [c, "sample"])).map(([c, w]) => ({ id: c.cve_id, why: `CVSS ${nf(c.cvss, 1)}, ${w}` })));
+  }).catch(e => { if (token === _routeToken) $("#m-build")?.remove(); });
   BarChart($("#m-pr"), { max: Math.max(...bars("pr_auc").map(b => b.value)) * 1.15, fmt: v => nf(v, 3), rows: bars("pr_auc") });
   BarChart($("#m-rc"), { max: Math.max(...bars("recall@100").map(b => b.value)) * 1.15, fmt: v => pc(v * 100, 1), rows: bars("recall@100") });
   const calibrationTest = m.metrics._meta.calibration_experiment;

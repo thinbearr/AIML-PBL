@@ -18,14 +18,15 @@ PAGES.planner.render = async v => {
       <button aria-pressed="${ST.robustSigma > 0}" class="toggle ${ST.robustSigma > 0 ? "on" : ""}" id="t-rob"><span>Robust budget guard<small>Chance-constrained σ=0.2 effort buffer (NSGA-II)</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.obj3}" class="toggle ${ST.obj3 ? "on" : ""}" id="t-obj3"><span>3-objective NSGA-II<small>Balance risk, effort &amp; downtime simultaneously</small></span><span class="sw"></span></button>
       <button aria-pressed="${ST.hindsight}" class="toggle ${ST.hindsight ? "on" : ""}" id="t-hind"><span>Hindsight (reveal later KEV)<small>Backtest outcomes, hidden by default</small></span><span class="sw"></span></button></details></div></aside>
-    <div><div id="pl-status" class="plan-status" role="status">Calculating plan…</div><div id="pl-main" style="position:relative"></div></div></div>`;
+    <div><div id="pl-status" class="plan-status" role="status">Calculating plan…</div><section class="bf" id="pl-fill" aria-label="What the budget buys"></section><div id="pl-main" style="position:relative"></div></div></div>`;
   const planner = $("#pl-main",v);
   writePlannerQuery();
   let budgetGesture = false, printSettings = null;
   let seq = 0, filter = "", request, refreshTimer, previousComparison = null, lastPlan = null;
+  let fillScene = null;
   const tableState = {}, status = $("#pl-status",v);
   const unregister=onPageLeave(()=>v._plannerDispose?.());
-  v._plannerDispose=()=>{request?.abort();clearTimeout(refreshTimer);++seq;unregister();v._plannerDispose=null;};
+  v._plannerDispose=()=>{fillScene?.dispose();request?.abort();clearTimeout(refreshTimer);++seq;unregister();v._plannerDispose=null;};
   let exps = new Set(["internet", "dmz", "internal"]);
   const rerender = () => { if(lastPlan) drawMain(); };
   const refresh = async () => {
@@ -45,7 +46,7 @@ PAGES.planner.render = async v => {
       const prior = lastPlan;
       lastPlan = ST.plan = plan; ST.strategies = null;
       printSettings = {...params, hindsight:ST.hindsight};
-      drawMain();
+      drawMain(); fillScene?.show(plan);
       const oldIds = new Set(prior?.plan.map(r=>r.patch_id)), newIds = new Set(plan.plan.map(r=>r.patch_id));
       const added = plan.plan.filter(r=>!oldIds.has(r.patch_id)), removed = prior?.plan.filter(r=>!newIds.has(r.patch_id)) || [];
       status.textContent = prior ? `${budgetPercent(plan.pct)}% plan · ${added.length} added · ${removed.length} removed · ${plan.n_selected} selected` : `${budgetPercent(plan.pct)}% plan · ${plan.n_selected} patches selected`;
@@ -189,7 +190,7 @@ PAGES.planner.render = async v => {
     status.textContent = `Calculating ${budgetPercent(ST.pct)}% plan…${lastPlan ? ` Showing completed ${budgetPercent(lastPlan.pct)}% plan.` : ""}`;
     for(const button of $$("#print-plan,#csv,#playbook,#waves-btn",planner))button.disabled=true;
     document.querySelector(".print-plan")?.remove();
-    writePlannerQuery(!deferred || !budgetGesture);
+    writePlannerQuery(!deferred || !budgetGesture); fillScene?.budget(ST.pct);
     if (deferred) { budgetGesture = true; refreshTimer = setTimeout(refresh,180); }
     else refresh();
   };
@@ -202,6 +203,8 @@ PAGES.planner.render = async v => {
     };
     input.onchange = () => { budgetGesture = false; };
   }
+  fillScene = Scenes.fill($("#pl-fill",v), { onPatch: r => openPatch(r),
+    onBudget: (pct, done) => { const input = $("#pct"); if (+input.value !== pct) { input.value = pct; input.dispatchEvent(new Event("input")); } if (done) input.dispatchEvent(new Event("change")); } });
   $$("#strat .opt").forEach(o => o.onclick = () => { ST.strategy = o.dataset.s; $$("#strat .opt").forEach(x => press(x,x === o)); $("#pl-strategy-name").textContent=STRAT[ST.strategy].name; $("#pl-strategies").open=false; $("#pl-strategies summary").focus({preventScroll:true}); changed(); });
   for (const [id,prop] of [["deps","deps"],["ext","ext"],["batch","batchDt"],["ha","haGroups"],["rob","robustSigma"],["obj3","obj3"]]) {
     $("#t-"+id).onclick = e => {
@@ -221,13 +224,13 @@ PAGES.planner.render = async v => {
 PAGES.pareto.render = async v => {
   v.innerHTML = head({ page:"pareto", kick: "Step 9 · Optimizer lab", title: "Why a genetic algorithm when ILP is exact?", lede: "For the basic budget problem, ILP already finds the best plan. NSGA-II adds two things: the whole trade-off between cost and risk in a single run, and support for objectives that ILP cannot express.",
     explain: { what: "NSGA-II evolving a population of patch sets. Each generation the Pareto front — the best achievable risk reduction for every cost — moves up and fills out. The dashed line is the exact ILP optimum at your chosen budget.", why: "Managers ask 'what do I get for 10 more hours?'. The front answers that for every budget at once. And once risk depends on attack paths, ILP cannot follow but the GA can.", say: "Press Run and narrate the front climbing. Compare the final marker with the ILP line (gap ≈ 1–3 %). Then switch on the attack-path objective: ILP's line is no longer the optimum." } }) +
-    `<div class="grid g31"><aside><div class="card"><label class="f" for="o-pct">Budget to read off <span class="val"><span id="o-pct-v">${budgetPercent(ST.pct)}</span>%</span></label><input type="range" step="any" id="o-pct" min="0" max="40" value="${ST.pct}">
+    `<div class="grid g31 lab-first"><aside><div class="card"><label class="f" for="o-pct">Budget to read off <span class="val"><span id="o-pct-v">${budgetPercent(ST.pct)}</span>%</span></label><input type="range" step="any" id="o-pct" min="0" max="40" value="${ST.pct}">
     <label class="f" for="o-pop">Population <span class="val" id="o-pop-v">60</span></label><input type="range" id="o-pop" min="20" max="120" step="10" value="60">
     <label class="f" for="o-gen">Generations <span class="val" id="o-gen-v">60</span></label><input type="range" id="o-gen" min="20" max="150" step="10" value="60">
     <button aria-pressed="false" class="toggle" id="o-ext"><span>Attack-path objective<small>Non-linear, so ILP cannot solve it exactly</small></span><span class="sw"></span></button>
     <button class="btn amb" id="o-run" style="width:100%;justify-content:center;margin-top:10px">${ic("play", 13)} Run NSGA-II</button><div id="o-status" class="small mut" style="margin-top:10px"></div></div>
-    <div class="card mt flat"><h3>How NSGA-II works here</h3><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0"><li>A chromosome is a yes/no vector over all candidate patches.</li><li>Two objectives: maximise risk removed, minimise effort.</li><li>Constraints (budget, downtime, dependencies) are enforced by repair + constraint-domination.</li><li>Selection by rank and crowding keeps the front spread out.</li></ol></div></aside>
-    <div><div class="card"><div class="head"><div class="grow"><h3>Pareto front: effort vs modelled risk removed</h3><div class="sub" id="o-sub">Press Run to evolve the front live on the current network.</div></div></div><div id="o-chart"></div>
+    <div class="card mt flat"><h3>How NSGA-II works here</h3><p class="small">The purple curve is the Pareto front: plans that no other plan beats on both hours and risk.</p><ol class="small" style="color:var(--ink2);padding-left:18px;margin:0"><li>A chromosome is a yes/no vector over all candidate patches.</li><li>Two objectives: maximise risk removed, minimise effort.</li><li>Constraints (budget, downtime, dependencies) are enforced by repair + constraint-domination.</li><li>Selection by rank and crowding keeps the front spread out.</li></ol></div></aside>
+    <div><div class="card"><div class="head"><div class="grow"><h3>Pareto front: effort vs modelled risk removed</h3><div class="sub" id="o-sub">Evolving a first front on the current network…</div></div></div><div id="o-chart"></div>
     <div class="fx-player" id="o-player" hidden><button type="button" class="iconbtn" id="o-play" aria-label="Pause replay">❚❚</button><input type="range" id="o-scrub" min="0" max="0" value="0" aria-label="Generation shown"><output id="o-gen-out" for="o-scrub"></output></div></div>
     <div class="mt" id="o-kpis"></div></div></div>`;
   let ext = false;
@@ -235,7 +238,7 @@ PAGES.pareto.render = async v => {
   ["o-pct", "o-pop", "o-gen"].forEach(upd);
   $("#o-ext").onclick = e => { ext = !ext; press(e.currentTarget, ext); };
 
-  LineChart($("#o-chart"), { height: 340, xlabel: "Effort (% of total patch cost)", ylabel: "Modelled risk removed", xmax: 40, ymax: ST.meta.total_risk, series: [{ name: "front", color: "var(--acc)", pts: [[0, 0]] }], legend: false });
+  LineChart($("#o-chart"), { height: 440, xlabel: "Effort (% of total patch cost)", ylabel: "Modelled risk removed", xmax: 40, ymax: ST.meta.total_risk, series: [{ name: "front", color: "var(--acc)", pts: [[0, 0]] }], legend: false });
   let replay = null;
   let paretoRequest;
   onPageLeave(()=>{clearTimeout(replay?.timer);paretoRequest?.abort();});   // generation player for the latest run: play/pause plus a scrubber over the saved snapshots
@@ -244,12 +247,15 @@ PAGES.pareto.render = async v => {
     clearTimeout(replay?.timer); replay = null;
     try {
       paretoRequest=new AbortController();
-      const d = await api("/api/pareto", { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id },"GET",paretoRequest.signal);
+      const ask = { pct, pop: $("#o-pop").value, gens: $("#o-gen").value, ext: ext ? 1 : 0, inventory_id: ST.meta.inventory_id }, key = JSON.stringify(ask);
+      // coming back to the page replays the last run instead of solving it again
+      const d = ST.pareto?.key === key ? ST.pareto.d : await api("/api/pareto", ask, "GET", paretoRequest.signal);
+      ST.pareto = { key, d };
       if (!btn.isConnected) return;
       const n = d.snapshots.length, total = d.total, player = $("#o-player"), scrub = $("#o-scrub"), playBtn = $("#o-play");
       const run = replay = { timer: 0, playing: false, finished: false };
       const draw = i => { const s = d.snapshots[i], last = i === n - 1;
-        LineChart($("#o-chart"), { height: 340, xlabel: "Effort (% of total patch cost)", ylabel: ext ? "Attack-path-aware risk removed" : "Modelled risk removed", xmax: 40, ymax: total, legend: false,
+        LineChart($("#o-chart"), { height: 440, xlabel: "Effort (% of total patch cost)", ylabel: ext ? "Attack-path-aware risk removed" : "Modelled risk removed", xmax: 40, ymax: total, legend: false,
           scatter: d.snapshots.slice(0,i).flatMap(prev=>prev.cost_pct.map((c,k)=>[c,prev.risk[k]])).filter(([x,y])=>s.cost_pct.some((c,k)=>c<=x && s.risk[k]>=y && (c<x || s.risk[k]>y))),
           series: [{ name: "Pareto front", color: STRAT.ml_nsga2.color, dots: true, width: 2.6, pts: s.cost_pct.map((c, k) => [c, s.risk[k]]) }],
           hlines: last ? [{ y: d.ilp, label: `ILP (linear) at ${budgetPercent(pct)}% budget: ${nf(d.ilp, 0)}`, color: STRAT.ml_ilp.color }] : [], marks: last ? [{ x: d.selected_cost_pct ?? (s.cost_pct[s.risk.findIndex(r => Math.abs(r-d.selected)<.006)] || 0), y: d.selected, label: `NSGA-II: ${nf(d.selected, 0)}`, color: STRAT.ml_nsga2.color }] : [] });
@@ -274,6 +280,7 @@ PAGES.pareto.render = async v => {
       if (Motion.reduced()) {draw(n-1);setPlaying(false);} else {setPlaying(true);step();}
     } catch (e) { if(btn.isConnected && e.name!=="AbortError"){toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Run NSGA-II";} }
   };
+  $("#o-run").click();   // the page opens on a front that evolves, not on empty axes
 };
 
 /* ============================== 9. BACKTEST EVIDENCE ============================== */
@@ -429,15 +436,16 @@ PAGES.extend.render = async (v, token) => {
 };
 
 /* ============================== 11. LIMITS & ROADMAP ============================== */
-PAGES.roadmap.render = v => {
-  const ph = (n, name, items) => `<details class="phase" open><summary><b style="font-size:18px">${n}</b><span class="small mut">${name}</span></summary><ul>${items.map(([d, t]) => `<li class="${d}">${t}</li>`).join("")}</ul></details>`;
+PAGES.roadmap.render = async (v, token) => {
+  const ph = (n, name, items) => `<div><h3>${n}: ${name}</h3><ul>${items.map(([d, t]) => `<li class="${d}">${d === "next" ? "Next: " : ""}${t}</li>`).join("")}</ul></div>`;
   v.innerHTML = head({ page:"roadmap", kick: "Step 12 · Limits & roadmap", title: "Methods & limitations", lede: REAL() ? "The model, simulator and optimizers are evaluated on <mark>real</mark> NVD, CISA KEV and EPSS records.<sup>1</sup> Hosts, patch costs and network topology are still simulated.<sup>2</sup>" : "This view serves the <mark>synthetic</mark> study.<sup>1</sup> The real NVD, CISA KEV and EPSS evaluation is served with python server.py --dataset real.<sup>2</sup>",
     explain: { what: "A three-phase view of the build, an explicit list of what is simulated, and what we do not claim.", why: "Examiners reward clear scoping and an honest account of limitations far more than inflated claims.", say: "Close with the 'what we do not claim' card, then the Phase 3 list as the plan for the remaining weeks." } }) +
-    `<div class="grid g21"><div class="card"><h3>Three phases</h3>
-    ${ph("Phase 1", "Foundations", [["done", "Data schema, labels, time-based split, censoring"], ["done", "Baseline models + calibrated Random Forest"], ["done", "Simulator, risk and cost formulas"], ["done", "Greedy, ILP and NSGA-II with constraints"]])}
+    `<section class="ev" id="ev"></section><section class="ph3" aria-label="Project phases">${ph("Phase 1", "Foundations", [["done", "Data schema, labels, time-based split, censoring"], ["done", "Baseline models + calibrated Random Forest"], ["done", "Simulator, risk and cost formulas"], ["done", "Greedy, ILP and NSGA-II with constraints"]])}
     ${ph("Phase 2", "This demo", [["done", "20-inventory time-machine backtest vs Random / CVSS / EPSS"], ["done", "Attack-path extension (non-linear) and cost-noise robustness"], ["done", "Cost-ratio sensitivity, calibration, per-CVE explanations"], ["done", "Interactive offline demo with section-by-section navigation"], ["done", "Gradient-boosting model alongside DT / RF"]])}
-    ${ph("Phase 3", "Real data and deployment", [["done", "Real NVD + CISA KEV + EPSS downloads, KEV-observability filter, retraining and every result re-run"], ["done", "Selected classifier + EPSS stacking and a paired EPSS + ILP baseline"], ["done", "Version-aware matching with NVD CPE ranges, scanner-findings import, measured effort and prerequisites"], ["done", "Team mode: sign-in, workspace roles, HTTPS, backups, background solver workers"], ["done", "Incremental refresh and scoring for CVEs after 2024"], ["done", "Grouped TreeSHAP explanations for forest and XGBoost planners"], ["done", "Sensitivity analysis over exposure weights and effort-hour assumptions"], ["next", "Final report and presentation"]])}</div>
-    <div style="display:grid;gap:18px;align-content:start"><div class="card"><h3>Simulated in this evaluation</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)">${REAL() ? "" : "<li>The CVE corpus, KEV labels and EPSS scores (real schema)</li>"}<li>The network inventory and every patch cost (unless an uploaded inventory supplies them)</li><li>The attack topology (internet → DMZ → internal)</li></ol></div>
+    ${ph("Phase 3", "Real data and deployment", [["done", "Real NVD + CISA KEV + EPSS downloads, KEV-observability filter, retraining and every result re-run"], ["done", "Selected classifier + EPSS stacking and a paired EPSS + ILP baseline"], ["done", "Version-aware matching with NVD CPE ranges, scanner-findings import, measured effort and prerequisites"], ["done", "Team mode: sign-in, workspace roles, HTTPS, backups, background solver workers"], ["done", "Incremental refresh and scoring for CVEs after 2024"], ["done", "Grouped TreeSHAP explanations for forest and XGBoost planners"], ["done", "Sensitivity analysis over exposure weights and effort-hour assumptions"], ["next", "Final report and presentation"]])}</section>
+    <div class="grid g3"><div class="card"><h3>Simulated in this evaluation</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)">${REAL() ? "" : "<li>The CVE corpus, KEV labels and EPSS scores (real schema)</li>"}<li>The network inventory and every patch cost (unless an uploaded inventory supplies them)</li><li>The attack topology (internet → DMZ → internal)</li></ol></div>
     <aside class="footnotes"><h3>Method notes</h3><ol><li>${REAL() ? "Records come from NVD, the CISA KEV catalog and EPSS; the label uses a 365-day window after publication, and only CVEs whose window overlaps the KEV catalog are kept." : "The synthetic KEV label uses a 365-day window after publication."}</li><li>KEV records observed exploitation. A missing entry cannot establish that a CVE was never exploited.</li></ol></aside>
-    <div class="card"><h3>What we do not claim</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)"><li>${REAL() ? "No production results: real-data numbers come from one test year on simulated networks" : "No real-world accuracy numbers: this view serves the synthetic data"}</li><li>No new algorithm: DT, RF, isotonic calibration, ILP and NSGA-II are all existing methods; the contribution is the combination and the backtest</li><li>ILP is optimal on the basic problem; the GA's value is the Pareto front and non-linear objectives</li><li>No scanning of real networks, no automatic patching, no zero-day prediction</li></ol></div></div></div>`;
+    <div class="card"><h3>What we do not claim</h3><ol style="margin:0;padding-left:18px;color:var(--ink2)"><li>${REAL() ? "No production results: real-data numbers come from one test year on simulated networks" : "No real-world accuracy numbers: this view serves the synthetic data"}</li><li>No new algorithm: DT, RF, isotonic calibration, ILP and NSGA-II are all existing methods; the contribution is the combination and the backtest</li><li>ILP is optimal on the basic problem; the GA's value is the Pareto front and non-linear objectives</li><li>No scanning of real networks, no automatic patching, no zero-day prediction</li></ol></div></div>`;
+  const [data, model] = await Promise.all([api("/api/data"), api("/api/model")]);
+  if (token === _routeToken) Scenes.timeline($("#ev"), data, model);
 };

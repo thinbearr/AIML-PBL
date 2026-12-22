@@ -102,17 +102,13 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 function head(p) {
   const page = PAGES[p.page || location.hash.slice(2).split("?")[0]] || PAGES.intro;
   const notes = {
-    model:["Calibration","A calibrated probability can be compared with the observed exploitation rate."],
     network:["Exposure","The exposure weight represents a host’s position in the simulated network."],
-    planner:["Patch hours","The budget limits the combined effort of the selected patches."],
-    pareto:["Pareto front","A plan is non-dominated if no alternative costs less or the same and removes at least as much risk, with one strict improvement."],
     evidence:["Coverage","The share of later-exploited host–CVE instances covered by a plan."],
-    upload:["Unit of observation","One inventory row links a host to an installed software product."],
-    roadmap:["Scope", REAL() ? "This evaluation uses real NVD, CISA KEV and EPSS records; hosts and patch costs are simulated." : "The current evaluation uses synthetic CVE and KEV records."]
+    upload:["Unit of observation","One inventory row links a host to an installed software product."]
   };
   const note = notes[page.id];
   return `<header class="sectionhead">
-    <div>${page.nav === p.title ? "" : `<div class="eyebrow">${page.nav}</div>`}<h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
+    <div><h1 class="title">${p.title}</h1><p class="lede">${p.lede}</p></div>
     ${note ? `<aside class="definition"><b>${note[0]}</b>${note[1]}</aside>` : ""}
   </header>`;
 }

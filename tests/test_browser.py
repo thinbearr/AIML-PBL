@@ -165,6 +165,59 @@ class SiteTest(BrowserCase):
         self.assertEqual(page.evaluate("() => document.documentElement.dataset.theme"), "dark")
 
 
+class SceneTest(BrowserCase):
+    """The main visual of each page must show the API's numbers, including where our model does not lead."""
+
+    def test_race_shows_every_backtested_budget_as_it_is(self):
+        page = self.open("intro")
+        page.locator(".rc-lanes").scroll_into_view_if_needed()
+        rows = page.evaluate("async () => (await api('/api/compare')).summary")
+        for budget in sorted({r["budget_frac"] for r in rows}):
+            fixed = {r["strategy"]: r["exposure_mean"] for r in rows if r["budget_frac"] == budget}
+            lead = fixed["ml_ilp"] - fixed["cvss_sorted"]
+            shown = f"{'−' if lead < 0 else '+'}{abs(lead):.1f}"
+            page.locator(f"[data-go='{budget}']").click()
+            page.wait_for_function("t => document.querySelector('.rc-big').textContent === t", arg=shown)
+            self.assertIn("EPSS is ahead" if fixed["epss_ilp"] > fixed["ml_ilp"] else "points less", page.inner_text(".rc-verdict"))
+            order = page.evaluate("() => [...document.querySelectorAll('.rc-lane')].sort((a, b) => a.style.getPropertyValue('--row') - b.style.getPropertyValue('--row')).map(e => e.dataset.k)")
+            self.assertEqual(order, sorted(order, key=lambda k: -fixed[k]))
+        self.assertEqual(self.problems, [])
+
+    def test_score_builder_explains_an_example_and_rejects_a_bad_id(self):
+        page = self.open("model")
+        page.locator(".sb-sum.done").wait_for()
+        cve = page.input_value("#sb-id")
+        chance = page.evaluate("async id => (await api('/api/cve', { id })).p_exploit", cve)
+        page.wait_for_function("t => document.querySelector('.sb-big').textContent === t", arg=f"{chance * 100:.1f}%")
+        page.fill("#sb-id", "log4j")
+        page.locator(".sb-field .btn").click()
+        self.assertIn("Type a full CVE id", page.inner_text(".sb-msg"))
+        self.assertEqual(self.problems, [])
+
+    def test_dragging_the_budget_line_replans(self):
+        page = self.open("tool?s=planner&pct=20")
+        page.wait_for_function("() => ST.plan?.pct === 20")
+        page.locator("#pl-fill").scroll_into_view_if_needed()
+        stage = page.locator(".bf-stage").bounding_box()
+        page.mouse.move(stage["x"] + stage["width"] / 2, stage["y"] + 60)
+        page.mouse.down()
+        page.mouse.move(stage["x"] + stage["width"] * .75, stage["y"] + 60, steps=6)
+        page.mouse.up()
+        page.wait_for_function("() => ST.plan?.pct === 30")
+        self.assertEqual(page.input_value("#pct"), "30")
+        self.assertIn("30%", page.text_content(".bf-line"))
+        self.assertEqual(self.problems, [])
+
+    def test_optimizer_runs_by_itself_and_limits_show_the_timeline(self):
+        page = self.open("pareto")
+        page.locator("#o-kpis .fig").first.wait_for()
+        self.assertGreater(page.locator("#o-chart circle").count(), 10)
+        page.evaluate("() => { location.hash = '#/roadmap' }")
+        page.locator(".tl-band").first.wait_for()
+        self.assertGreaterEqual(page.locator(".tl-band").count(), 3)
+        self.assertEqual(self.problems, [])
+
+
 class RealOverviewTest(BrowserCase):
     """The architecture is the real study's model, so it needs that study's Git LFS files."""
     dataset = "real"

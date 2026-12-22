@@ -3,7 +3,8 @@
    Loaded on demand (ES module) from breach.js. Three.js r170 is vendored in /vendor for offline use. */
 import * as THREE from "/vendor/three.module.min.js";
 
-const token = name => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+let source = document.documentElement;   // the map frame has its own colours, so read them from there
+const token = name => new THREE.Color(getComputedStyle(source).getPropertyValue(name).trim());
 const C = {};
 function readTheme() {
   for (const [k, name] of [["ink", "--map-ink"], ["plate", "--map-t2"], ["edge", "--map-line2"], ["link", "--map-ink2"], ["outline", "--map"], ["low", "--map-low"], ["bad", "--bad"], ["good", "--acc"]]) C[k] = token(name);
@@ -32,7 +33,7 @@ function label(text) {
 }
 
 export function mountTowers(stage, hosts, opts) {
-  readTheme();
+  source = stage; readTheme();
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canvas = document.createElement("canvas");
   canvas.className = "attack-3d";

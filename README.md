@@ -605,6 +605,10 @@ coloured icon and label; says whether higher or lower is better; and shows signe
 fair baseline (for example EPSS + ILP) with a meter and reference ticks where a scale exists. Strategy colours are one
 validated palette (light and dark) shared by every chart.
 
+The main pages open on a visual drawn from the API: the Overview results race every strategy through the 10%, 20% and 30% backtest budgets
+(EPSS + ILP leads at 30% and the page says so), Risk model adds up any CVE's score factor by factor, the Planner lays the selected patches
+along the hour budget with a draggable limit, Optimizers starts a run by itself, and Limits shows which months each result rests on.
+
 The planner stores the budget, strategy, downtime and toggles in the URL fragment. Reload, Back and Forward restore
 the settings. Print plan prints the complete current patch list with settings, totals and generation date. The first use of
 CVSS, EPSS, KEV, ILP, PR-AUC and NSGA-II on a page explains the term on hover, focus or tap; the More menu has the full glossary. IBM Plex Sans, IBM Plex Mono and Source Serif 4 are self-hosted

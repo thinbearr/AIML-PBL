@@ -1,6 +1,7 @@
 /* Tokens for both themes, the header, and the component shapes shared by every page. Loaded last.
    Two colours carry meaning everywhere, after the security terms blue team and red team: blue is defence (our plan, what gets
-   patched, the primary action) and red is attack (exploited CVEs, breached hosts, errors). Everything else is graphite.
+   patched, the primary action) and red is attack (exploited CVEs, breached hosts, errors). Everything else is a navy grey.
+   .night is a dark section inside either theme: the Overview results and the host map, where the breach replay runs.
    Strategy colours pass the dataviz validator (lightness, chroma, colour-blind and normal-vision separation, contrast)
    on #ffffff and #252729. The --map tokens colour the relief, the host map and the 3D view. */
 :root{
@@ -9,27 +10,27 @@
   --line:rgba(22,46,87,.13); --line2:rgba(22,46,87,.24);
   --ink:#111e34; --ink2:#3b4b63; --mut:#596981;
   --acc:#185bc4; --button-text:#ffffff; --bad:#c0341d; --cloud:#416ba5;
-  --bar-1:#cbd1d4; --bar-2:#7a858b; --bar-3:#9fa9ae; --dot:#8b969c;
+  --bar-1:#c9d3e0; --bar-2:#74849b; --bar-3:#9aa9bd; --dot:#8a99ae;
   --s-random:#7a858b; --s-cvss:#844500; --s-epss-sorted:#0f8b77; --s-epss:#8e2b6b; --s-greedy:#a4802b; --s-ilp:#1d5fae; --s-nsga:#9076be;
   --st-good:#1d5fae; --st-bad:#b02d18; --st-warn:#8a5a00;
   --k-model:#1d5fae; --k-plan:#0c7362; --k-hind:#b02d18; --k-cost:#8a5a12; --k-watch:#6b4f9e; --k-input:#8a5a12;
-  --map:#e9eced; --map-t1:#dde2e4; --map-t2:#eceff0; --map-t3:#fafbfb; --map-line:#cdd4d7; --map-line2:#9aa5ab; --map-on:#ffffff;
-  --map-ink:#1a2024; --map-ink2:#4c565b; --map-low:#939ea4;
+  --map:#e6ecf5; --map-t1:#d8e1ee; --map-t2:#e9eff7; --map-t3:#fbfcfe; --map-line:#c8d3e2; --map-line2:#8c9eb7; --map-on:#ffffff;
+  --map-ink:#111e34; --map-ink2:#43536b; --map-low:#8b9cb4;
 }
-:root[data-theme=dark]{
+:root[data-theme=dark],.night{
   color-scheme:dark;
   --deep:#0e1521; --bg:#111a29; --surface:#192537; --bg2:#223147;
   --line:rgba(235,239,241,.11); --line2:rgba(235,239,241,.22);
   --ink:#edf3ff; --ink2:#c0ccdc; --mut:#a1b1c6;
   --acc:#87b9ff; --button-text:#12202f; --bad:#ff8973; --cloud:#8dbafa;
-  --bar-1:#454c50; --bar-2:#a5aeb3; --bar-3:#737d82; --dot:#8b969c;
+  --bar-1:#3a4a63; --bar-2:#a7b5c9; --bar-3:#6d7f9a; --dot:#8a99ae;
   --s-random:#8b969c; --s-cvss:#ba5702; --s-epss-sorted:#008d65; --s-epss:#e371a2; --s-greedy:#b69b29; --s-ilp:#5b97db; --s-nsga:#9559b6;
   --st-good:#8ebaf0; --st-bad:#f58d79; --st-warn:#e0b45c;
   --k-model:#8ebaf0; --k-plan:#5fc0ab; --k-hind:#f58d79; --k-cost:#dcb06c; --k-watch:#c0a6e4; --k-input:#dcb06c;
-  --map:#17181a; --map-t1:#232527; --map-t2:#2c2f31; --map-t3:#373a3d; --map-line:#35383b; --map-line2:#646a6e; --map-on:#35383b;
-  --map-ink:#eceff0; --map-ink2:#aeb7bc; --map-low:#6d787e;
+  --map:#0c1525; --map-t1:#15223a; --map-t2:#1c2c49; --map-t3:#26395b; --map-line:#26364f; --map-line2:#5d7194; --map-on:#26395b;
+  --map-ink:#edf3ff; --map-ink2:#b3c1d6; --map-low:#6b7f9f;
 }
-:root{
+:root,.night{   /* repeated for .night: a token built from others keeps the colours of the element it is set on */
   --acc2:var(--ink2); --good:var(--st-good); --sky:var(--ink2); --vio:var(--ink2); --k-count:var(--mut); --k-ref:var(--mut);
   --acc-soft:color-mix(in srgb,var(--acc) 9%,var(--bg)); --acc2-soft:var(--bg2);
   --sans:"IBM Plex Sans","Segoe UI",Arial,sans-serif; --mono:"IBM Plex Mono",Consolas,"Courier New",monospace;
@@ -37,6 +38,7 @@
   --ease:cubic-bezier(.22,1,.36,1); --ease-io:var(--ease); --gutter:clamp(16px,3vw,48px);
   --shadow:0 2px 5px rgb(12 36 73 / .04),0 6px 18px rgb(12 36 73 / .025);
 }
+.night{--deep:#080f1b;--bg:#0c1525;--surface:#14213a;--bg2:#1e2e4b;--shadow:none;background:var(--bg);color:var(--ink)}
 b,strong{font-weight:500}
 .skip{position:fixed;left:16px;top:-64px;z-index:100;padding:12px 16px;border-radius:8px;background:var(--ink);color:var(--bg);text-decoration:none}
 .skip:focus{top:12px}
@@ -107,9 +109,7 @@ body.is-story .story{margin-top:calc(var(--chrome-h,57px) * -1)}
 .sectionhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px);gap:16px 64px;align-items:end;margin-bottom:32px;padding:0;border:0}
 .sectionhead:after,.kick:before{display:none}
 .sectionhead>:only-child{grid-column:1/-1}
-.eyebrow{display:flex;align-items:center;gap:10px;margin-bottom:16px;color:var(--acc);font:500 12px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase}
-.eyebrow:before{content:"";width:28px;height:2px;background:currentColor}
-@media(max-width:480px){.eyebrow{font-size:10px;letter-spacing:.06em;margin-bottom:12px}}
+.eyebrow{margin-bottom:14px;color:var(--ink2);font:500 16px/1.4 var(--sans)}
 .definition{padding:14px 18px;background:var(--acc-soft);border-radius:10px;color:var(--ink2);font:400 14px/1.5 var(--sans)}
 .definition b{display:block;margin-bottom:4px;color:var(--acc);font-weight:600}
 h1,h2,h3,h4{font-weight:500}
@@ -247,7 +247,7 @@ button.opt{padding-inline:12px}
 
 /* Consistent controls, readable figures and responsive content. */
 :root{--k-plan:var(--acc);--k-watch:var(--ink2);--radius:12px;--radius-control:8px;--attack-text:var(--surface)}
-:root[data-theme=dark]{--k-plan:var(--acc);--k-watch:var(--ink2);--attack-text:var(--deep)}
+:root[data-theme=dark],.night{--k-plan:var(--acc);--k-watch:var(--ink2);--attack-text:var(--deep)}
 .card,.fig,.fig.hero{border-radius:var(--radius)}
 .btn,.chip,.iconbtn,.pill{border-radius:var(--radius-control)}
 .btn.ghost,.chip,.iconbtn{background:var(--surface)}

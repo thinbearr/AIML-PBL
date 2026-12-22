@@ -9,7 +9,7 @@ PAGES.network.render = async (view, token) => {
     <div class="lab-nav"><a href="#/planner">Planner settings</a><a href="#/replay">Compare two strategies</a></div>
     <section class="lab card" aria-label="Live patch-budget map">
       <header class="lab-title"><div><span class="figure-label">Current inventory</span><h2>Host risk atlas</h2></div><span class="lab-meta">${esc(STRAT[plan.strategy].name)} · ${nf(plan.hosts.length)} hosts</span></header>
-      <div class="lab-layout"><div class="map-frame">
+      <div class="lab-layout"><div class="map-frame night">
         <div class="map-tools"><span>Exposure tiers</span><div id="n-ex">${tiers.map(t=>`<button class="chip" data-e="${t}" type="button">${t==="dmz"?"DMZ":t}</button>`).join("")}</div></div>
         <svg id="n-svg" class="risk-map" viewBox="0 0 850 418" role="group" tabindex="0" aria-label="Three-dimensional host risk map. Drag the background or use left and right arrows to rotate. Inspect a marker or use the host picker."></svg>
         <div class="map-key"><span class="risk-gradient"></span> Lower to higher risk <span class="map-tick">✓</span> Receives a patch
